@@ -1,0 +1,239 @@
+name: Build Pi image
+
+on:
+  push:
+    branches: [pi]
+    tags: ['pi-v*']
+    paths:
+      - 'pi/**'
+      - 'skel/**'
+      - 'docker/Dockerfile.pi'
+      - 'tools/build-pi-image.sh'
+      - 'tools/reassemble-image.sh'
+      - 'build.sh'
+      - '.github/workflows/build-pi.yml'
+  pull_request:
+    paths:
+      - 'pi/**'
+      - 'skel/**'
+      - 'docker/Dockerfile.pi'
+      - 'tools/build-pi-image.sh'
+      - 'tools/reassemble-image.sh'
+      - 'build.sh'
+      - '.github/workflows/build-pi.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-pi-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: axyl-pi (aarch64)
+    # The image is assembled natively: pacstrap cannot cross-install aarch64
+    # from an x86_64 host without qemu-user, which is far too slow for a full
+    # desktop package set.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost
+          sudo docker system prune -af
+          df -h /
+
+      - name: Prepare loop devices
+        run: |
+          set -euo pipefail
+          sudo modprobe loop || true
+          if ! sudo losetup -f >/dev/null 2>&1; then
+            for i in $(seq 8 15); do
+              [[ -e "/dev/loop$i" ]] || sudo mknod "/dev/loop$i" b 7 "$i"
+            done
+          fi
+          sudo losetup -f
+
+      - name: Log in to Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Resolve image version
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "value=${GITHUB_REF_NAME#pi-v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build image
+        env:
+          AXYL_VERSION: ${{ steps.version.outputs.value }}
+        run: ./build.sh
+
+      - name: Fix output ownership
+        run: sudo chown -R "$(id -u):$(id -g)" axyl-out
+
+      - name: Verify image
+        run: |
+          set -euo pipefail
+          dir=axyl-out/pi
+          manifest="$dir/axyl-pi-manifest.txt"
+          [[ -f "$manifest" ]]
+          image="$(sed -n 's/^image=//p' "$manifest")"
+          [[ -n "$image" ]]
+          ( cd "$dir" && sha256sum -c "$image.sha256" )
+
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mtools
+
+          xz -dc "$dir/$image" > /tmp/axyl.img
+
+          # MBR: 512 MiB FAT32 boot partition first, ext4 root second.
+          sfdisk -d /tmp/axyl.img
+          [[ "$(sfdisk -d /tmp/axyl.img | grep -c 'img[0-9]')" -eq 2 ]]
+
+          boot_start="$(sfdisk -d /tmp/axyl.img \
+            | sed -n 's/.*img1 *: *start= *\([0-9]*\).*/\1/p')"
+          root_start="$(sfdisk -d /tmp/axyl.img \
+            | sed -n 's/.*img2 *: *start= *\([0-9]*\).*/\1/p')"
+          [[ -n "$boot_start" && -n "$root_start" ]]
+
+          # The firmware partition must carry the whole stock boot chain.
+          for f in config.txt cmdline.txt Image initramfs-linux.img \
+                   start4.elf fixup4.dat overlays/vc4-kms-v3d.dtbo; do
+            mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" "::/$f" /dev/null \
+              || { echo "missing /$f on the boot partition"; exit 1; }
+          done
+          mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" ::/config.txt - \
+            | grep -q '^arm_64bit=1$'
+          mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" ::/cmdline.txt - \
+            | grep -q 'root=PARTUUID='
+
+          sudo mkdir -p /mnt/axyl-root
+          sudo mount -o ro,loop,offset=$((root_start * 512)) /tmp/axyl.img /mnt/axyl-root
+          trap 'sudo umount /mnt/axyl-root' EXIT
+
+          root=/mnt/axyl-root
+          grep -q '^IMAGE_ID=axyl-pi$' "$root/etc/os-release"
+          [[ -x "$root/usr/local/bin/axyl-install" ]]
+          [[ -x "$root/usr/local/bin/start-hyprland-session" ]]
+          [[ -x "$root/usr/local/bin/chromium-wayland" ]]
+          [[ -x "$root/usr/local/bin/axyl-growroot" ]]
+          grep -q '^\[initial_session\]' "$root/etc/greetd/config.toml"
+          [[ -f "$root/home/axyl/.config/hypr/hyprland.lua" ]]
+          [[ -f "$root/home/axyl/.config/theme/palette.json" ]]
+          [[ -f "$root/boot/Image" ]]
+          [[ -f "$root/boot/initramfs-linux.img" ]]
+          sudo umount /mnt/axyl-root
+          trap - EXIT
+
+      - name: Split image for upload
+        run: |
+          set -euo pipefail
+          dir=axyl-out/pi
+          image="$(sed -n 's/^image=//p' "$dir/axyl-pi-manifest.txt")"
+          rm -f "$dir"/*.part-*
+          split -b 1900M -d -a 3 "$dir/$image" "$dir/$image.part-"
+          cp tools/reassemble-image.sh "$dir/"
+          ls -lh "$dir"
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: axyl-pi-image
+          path: |
+            axyl-out/pi/*.part-*
+            axyl-out/pi/*.sha256
+            axyl-out/pi/*manifest*
+            axyl-out/pi/reassemble-image.sh
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: Publish release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pi-v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download image artifact
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Reassemble and verify image
+        run: |
+          set -euo pipefail
+          image="$(sed -n 's/^image=//p' dist/axyl-pi-manifest.txt)"
+          ( cd dist && cat "$image".part-* > "$image" && sha256sum -c "$image.sha256" )
+
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#pi-v}"
+          image="$(sed -n 's/^image=//p' dist/axyl-pi-manifest.txt)"
+          sha="$(sed -n 's/^sha256=//p' dist/axyl-pi-manifest.txt)"
+          size="$(du -h "dist/$image" | cut -f1)"
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "Axyl Linux ${version} -- Raspberry Pi (aarch64)"
+            echo
+            echo "| Image | Size | SHA-256 |"
+            echo "| --- | --- | --- |"
+            echo "| \`${image}\` | ${size} | \`${sha}\` |"
+            echo
+            echo "Supports Raspberry Pi 4B, CM4, CM5 and Pi 5 (Pi 5 is experimental)."
+            echo
+            echo "The image is split into parts below the 2 GiB release-asset limit."
+            echo "Reassemble and verify it, then write it to an SD card:"
+            echo
+            echo '```sh'
+            echo "./reassemble-image.sh ${image}"
+            echo "xz -dc ${image} | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress"
+            echo '```'
+            echo
+            echo "Default credentials: user \`axyl\` / \`axyl\`. The root filesystem"
+            echo "grows to fill the card on first boot."
+          } > "$notes"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(dist/*.part-* dist/*.sha256 dist/*manifest.txt dist/reassemble-image.sh)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+              --title "Axyl Linux ${GITHUB_REF_NAME#pi-v} (Raspberry Pi)" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
