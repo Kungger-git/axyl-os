@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: sudo ./flash.sh [path/to/iso]
-# Writes an Axyl ISO to a USB storage device only. Internal disks are never
-# listed, and a checksum is verified when a .sha256 file is present.
+# Usage: sudo ./flash.sh [path/to/image.img.xz] [--no-verify]
+# Writes an Axyl Raspberry Pi image to an SD card or USB drive. Internal disks
+# are never listed, the checksum is verified, and the written data is read back.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ISO_ROOT="$SCRIPT_DIR/axyl-out"
+IMAGE_ROOT="$SCRIPT_DIR/axyl-out/pi"
 
 ACCENT='\e[38;2;217;119;87m'
 GREEN='\e[38;2;80;250;123m'
@@ -21,27 +21,44 @@ err()  { echo -e "${RED}ERR ${RESET}$*" >&2; exit 1; }
 warn() { echo -e "${RED} !  ${RESET}$*"; }
 note() { echo -e "${MUTED}    $*${RESET}"; }
 
+VERIFY=1
+IMAGE=""
+for arg in "$@"; do
+    case "$arg" in
+        --no-verify) VERIFY=0 ;;
+        -h|--help)
+            sed -n '2,4p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        -*) err "Unknown option: $arg" ;;
+        *)  IMAGE="$arg" ;;
+    esac
+done
+
 [[ $EUID -eq 0 ]] || err "Run as root: sudo ./flash.sh"
 
-# ── Select ISO ───────────────────────────────────────────────────────────────
-if [[ $# -ge 1 ]]; then
-    ISO="$1"
-else
-    mapfile -t ISOS < <(
-        find "$ISO_ROOT" -maxdepth 2 -type f -name 'axyl-*.iso' -printf '%T@ %p\n' 2>/dev/null \
-            | sort -n | cut -d' ' -f2-
+# ── Select image ─────────────────────────────────────────────────────────────
+if [[ -z "$IMAGE" ]]; then
+    mapfile -t IMAGES < <(
+        find "$IMAGE_ROOT" -maxdepth 1 -type f \( -name 'axyl-pi-*.img.xz' -o -name 'axyl-pi-*.img' \) \
+            -printf '%T@ %p\n' 2>/dev/null | sort -n | cut -d' ' -f2-
     )
-    [[ ${#ISOS[@]} -gt 0 ]] || err "No Axyl ISO found under $ISO_ROOT. Run ./build.sh first."
-    ISO="${ISOS[-1]}"
-    if [[ ${#ISOS[@]} -gt 1 ]]; then
-        echo -e "${MUTED}Multiple ISOs found; using the newest:${RESET} $(basename "$ISO")"
-        note "Override with: sudo ./flash.sh /path/to/file.iso"
+    [[ ${#IMAGES[@]} -gt 0 ]] || err "No Pi image found under $IMAGE_ROOT. Run ./build.sh first."
+    IMAGE="${IMAGES[-1]}"
+    if [[ ${#IMAGES[@]} -gt 1 ]]; then
+        note "Multiple images found; using the newest: $(basename "$IMAGE")"
+        note "Override with: sudo ./flash.sh /path/to/file.img.xz"
     fi
 fi
-[[ -f "$ISO" ]] || err "ISO not found: $ISO"
-ISO_NAME="$(basename "$ISO")"
-ISO_SIZE="$(du -h "$ISO" | awk '{print $1}')"
-ISO_BYTES="$(stat -c%s "$ISO")"
+[[ -f "$IMAGE" ]] || err "Image not found: $IMAGE"
+IMAGE_NAME="$(basename "$IMAGE")"
+
+if [[ "$IMAGE" == *.xz ]]; then
+    IMAGE_BYTES="$(xz --robot -l "$IMAGE" | awk '$1 == "totals" { print $5 }')"
+else
+    IMAGE_BYTES="$(stat -c%s "$IMAGE")"
+fi
+[[ "$IMAGE_BYTES" =~ ^[0-9]+$ ]] || err "Could not determine the uncompressed image size"
 
 clear
 echo -e "${ACCENT}"
@@ -52,27 +69,27 @@ cat <<'BANNER'
   / /|  / / /___/ /
  /_/ |_/_/_____/_/
 BANNER
-echo -e "${MUTED}         USB Flasher${RESET}"
+echo -e "${MUTED}         SD Card Flasher${RESET}"
 echo ""
-note "ISO  : $ISO_NAME"
-note "Size : $ISO_SIZE"
+note "Image : $IMAGE_NAME"
+note "Size  : $((IMAGE_BYTES / 1024 / 1024)) MiB uncompressed"
 echo ""
 
 # ── Verify checksum ──────────────────────────────────────────────────────────
-SHA_FILE="$ISO.sha256"
+SHA_FILE="$IMAGE.sha256"
 if [[ -f "$SHA_FILE" ]]; then
     info "Verifying SHA-256..."
-    if (cd "$(dirname "$ISO")" && sha256sum -c "$(basename "$SHA_FILE")"); then
+    if (cd "$(dirname "$IMAGE")" && sha256sum -c "$(basename "$SHA_FILE")"); then
         ok "Checksum verified"
     else
         err "Checksum verification failed; refusing to flash"
     fi
 else
-    warn "No checksum file found next to $ISO_NAME; skipping verification"
+    warn "No checksum file found next to $IMAGE_NAME; skipping verification"
 fi
 echo ""
 
-# ── Find the live/root disk so it is never offered ───────────────────────────
+# ── Never offer the live/root disk ───────────────────────────────────────────
 ROOT_SOURCE="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
 ROOT_DRIVE=""
 if [[ -b "$ROOT_SOURCE" ]]; then
@@ -80,43 +97,45 @@ if [[ -b "$ROOT_SOURCE" ]]; then
     [[ -n "$ROOT_DRIVE" ]] && ROOT_DRIVE="/dev/$ROOT_DRIVE" || ROOT_DRIVE="$ROOT_SOURCE"
 fi
 
-# ── Enumerate USB disks only ─────────────────────────────────────────────────
-info "Available USB disks:"
+# ── Enumerate SD cards and USB disks ─────────────────────────────────────────
+info "Available SD cards and USB disks:"
 echo ""
 printf "  ${MUTED}%-4s  %-14s  %-8s  %s${RESET}\n" "Sel" "Device" "Size" "Model"
 printf "  ${MUTED}%-4s  %-14s  %-8s  %s${RESET}\n" "---" "------" "----" "-----"
 
-declare -a USB_DRIVES=()
-while read -r name size tran model; do
-    [[ "$tran" == "usb" ]] || continue
+declare -a TARGETS=()
+while read -r name size tran type model; do
+    [[ "$type" == "disk" ]] || continue
+    case "$name" in loop*|sr*|zram*|nbd*|mmcblk*boot*|mmcblk*rpmb) continue ;; esac
+    [[ "$tran" == "usb" || "$name" == mmcblk* ]] || continue
     dev="/dev/$name"
     [[ "$dev" == "$ROOT_DRIVE" ]] && continue
-    USB_DRIVES+=("$dev")
+    TARGETS+=("$dev")
     printf "  ${ACCENT}[%-2d]${RESET}  ${BOLD}%-14s${RESET}  ${FG}%-8s${RESET}  ${MUTED}%s${RESET}\n" \
-        "${#USB_DRIVES[@]}" "$dev" "$size" "${model:-Unknown}"
-done < <(lsblk -dno NAME,SIZE,TRAN,MODEL 2>/dev/null)
+        "${#TARGETS[@]}" "$dev" "$size" "${model:-Unknown}"
+done < <(lsblk -dno NAME,SIZE,TRAN,TYPE,MODEL 2>/dev/null)
 
 echo ""
-[[ ${#USB_DRIVES[@]} -gt 0 ]] \
-    || err "No removable USB disks found. Insert a USB drive (internal disks are never listed)."
+[[ ${#TARGETS[@]} -gt 0 ]] \
+    || err "No SD card or USB disk found. Insert the card (internal disks are never listed)."
 
 # ── Select device ───────────────────────────────────────────────────────────
-echo -ne "${ACCENT}Select USB disk [1-${#USB_DRIVES[@]}]: ${RESET}"
+echo -ne "${ACCENT}Select target [1-${#TARGETS[@]}]: ${RESET}"
 read -r choice
 [[ "$choice" =~ ^[0-9]+$ ]] || err "Invalid selection"
-(( choice >= 1 && choice <= ${#USB_DRIVES[@]} )) || err "Invalid selection"
+(( choice >= 1 && choice <= ${#TARGETS[@]} )) || err "Invalid selection"
 
-TARGET_DEV="${USB_DRIVES[$((choice - 1))]}"
+TARGET_DEV="${TARGETS[$((choice - 1))]}"
 TARGET_BYTES="$(blockdev --getsize64 "$TARGET_DEV" 2>/dev/null || echo 0)"
 TARGET_SIZE="$(lsblk -dno SIZE "$TARGET_DEV" | tr -d '[:space:]')"
 
-if (( TARGET_BYTES > 0 && TARGET_BYTES < ISO_BYTES )); then
-    err "USB drive is too small: ISO is $ISO_SIZE, drive is $TARGET_SIZE"
+if (( TARGET_BYTES > 0 && TARGET_BYTES < IMAGE_BYTES )); then
+    err "Target is too small: image needs $((IMAGE_BYTES / 1024 / 1024)) MiB, device is $TARGET_SIZE"
 fi
 
 # ── Final confirmation ──────────────────────────────────────────────────────
 echo ""
-warn "This will overwrite $TARGET_DEV ($TARGET_SIZE) with $ISO_NAME."
+warn "This will overwrite $TARGET_DEV ($TARGET_SIZE) with $IMAGE_NAME."
 echo -ne "${ACCENT}Type FLASH to continue: ${RESET}"
 read -r confirmation
 [[ "$confirmation" == "FLASH" ]] || err "Aborted"
@@ -128,11 +147,28 @@ while IFS= read -r part; do
 done < <(lsblk -lno NAME "$TARGET_DEV" | tail -n +2)
 
 echo ""
-info "Writing to $TARGET_DEV -- do not remove the drive..."
+info "Writing to $TARGET_DEV -- do not remove the device..."
 echo ""
-dd if="$ISO" of="$TARGET_DEV" bs=4M conv=fsync status=progress
+if [[ "$IMAGE" == *.xz ]]; then
+    xz -dc "$IMAGE" | dd of="$TARGET_DEV" bs=4M conv=fsync status=progress
+else
+    dd if="$IMAGE" of="$TARGET_DEV" bs=4M conv=fsync status=progress
+fi
 sync
 
+if (( VERIFY )); then
+    echo ""
+    info "Reading back the written image (this takes a few minutes)..."
+    if [[ "$IMAGE" == *.xz ]]; then
+        expected="$(xz -dc "$IMAGE" | sha256sum | cut -d' ' -f1)"
+    else
+        expected="$(sha256sum "$IMAGE" | cut -d' ' -f1)"
+    fi
+    actual="$(head -c "$IMAGE_BYTES" "$TARGET_DEV" | sha256sum | cut -d' ' -f1)"
+    [[ "$expected" == "$actual" ]] || err "Read-back verification failed; re-flash the card"
+    ok "Read-back verified"
+fi
+
 echo ""
-ok "Flash complete. $TARGET_DEV is ready to boot Axyl Linux."
-note "You can safely remove the drive."
+ok "Flash complete. $TARGET_DEV is ready to boot."
+note "Insert the card in the Pi and power on. First boot grows the root filesystem."

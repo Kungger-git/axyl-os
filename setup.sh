@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: sudo ./setup.sh
-# First run on a new clone: chmod +x setup.sh
+# Prepares an aarch64 build host for the Axyl Raspberry Pi image.
+# Supports Arch Linux ARM (pacman) and Debian/Ubuntu (apt).
 set -euo pipefail
 
 ACCENT='\e[38;2;217;119;87m'
@@ -14,47 +15,72 @@ ok()   { echo -e "${GREEN} ok ${RESET}$*"; }
 err()  { echo -e "${RED}ERR ${RESET}$*" >&2; exit 1; }
 note() { echo -e "${MUTED}    $*${RESET}"; }
 
-[[ $EUID -ne 0 ]] && err "Run as root: sudo ./setup.sh"
-[[ -f /etc/arch-release ]] || err "This script is for Arch Linux only."
+[[ $EUID -eq 0 ]] || err "Run as root: sudo ./setup.sh"
+[[ "$(uname -m)" == "aarch64" ]] \
+    || err "The Pi image is built natively: this must run on an aarch64 host"
 
-info "Axyl Linux -- dependency setup"
+if command -v pacman >/dev/null 2>&1; then
+    PM=pacman
+elif command -v apt-get >/dev/null 2>&1; then
+    PM=apt
+else
+    err "Unsupported distribution (need pacman or apt-get)"
+fi
+
+install_pkgs() {
+    if [[ $PM == pacman ]]; then
+        pacman -S --noconfirm --needed "$@"
+    else
+        apt-get update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
+    fi
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+info "Axyl Linux -- Raspberry Pi build dependencies"
 echo ""
 
-# Docker -- required for both build variants
+# Docker -- builds the aarch64 root filesystem and assembles the image.
 info "Installing Docker..."
-if pacman -Q docker &>/dev/null; then
+if have docker; then
     ok "docker already installed"
+elif [[ $PM == pacman ]]; then
+    install_pkgs docker docker-buildx
+    ok "docker installed"
 else
-    pacman -S --noconfirm --needed docker
+    install_pkgs docker.io docker-buildx
     ok "docker installed"
 fi
 
-if pacman -Q docker-buildx &>/dev/null; then
-    ok "docker-buildx already installed"
+if [[ -d /run/systemd/system ]]; then
+    systemctl enable --now docker.service
+    ok "docker service enabled and started"
 else
-    pacman -S --noconfirm --needed docker-buildx
-    ok "docker-buildx installed (eliminates legacy builder warning)"
+    note "Start the Docker daemon before building (no systemd detected)"
 fi
-
-systemctl enable --now docker.service
-ok "docker service enabled and started"
 note "To run Docker without sudo:"
 note "  sudo usermod -aG docker \$USER  (then log out and back in)"
 echo ""
 
-# QEMU -- optional, for ISO testing
+# QEMU -- userspace smoke test of the built image (no VideoCore firmware).
 info "QEMU testing dependencies (optional)..."
-echo -ne "${ACCENT}    Install QEMU + OVMF for ISO testing? [y/N]: ${RESET}"
+echo -ne "${ACCENT}    Install QEMU + mtools + xz for image testing? [y/N]: ${RESET}"
 read -r -t 15 QEMU_CHOICE || QEMU_CHOICE="n"
 
 if [[ "${QEMU_CHOICE,,}" == "y" ]]; then
-    pacman -S --noconfirm --needed qemu-system-x86 edk2-ovmf
-    ok "QEMU packages installed"
-    note "Test BIOS:  qemu-system-x86_64 -cdrom axyl-out/arch/axyl-arch-*.iso -m 2G -boot d"
-    note "Test UEFI:  qemu-system-x86_64 -cdrom axyl-out/arch/axyl-arch-*.iso -m 2G -bios /usr/share/ovmf/x64/OVMF.fd"
+    if [[ $PM == pacman ]]; then
+        install_pkgs qemu-system-aarch64 mtools xz
+    else
+        install_pkgs qemu-system-arm mtools xz-utils
+    fi
+    ok "Test dependencies installed"
+    note "Smoke test:  ./test.sh --graphical"
+    note "The test boots -M virt with the image as a virtio disk; it does not"
+    note "exercise the Pi firmware, so real hardware testing is still required."
 else
     note "Skipping QEMU"
 fi
 echo ""
 
-ok "Setup complete. Build with: ./build.sh [arch|artix]"
+ok "Setup complete. Build with: ./build.sh"
