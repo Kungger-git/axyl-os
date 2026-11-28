@@ -1,0 +1,11 @@
+##
+## Axyl Linux (Arch Linux ARM) mirrorlist for the Raspberry Pi image and
+## installed systems. $arch is aarch64; $repo is core, extra or alarm.
+##
+## mirror.archlinuxarm.org is the project's geo-balanced entry point. The OCF
+## mirror is a full independent copy; archlinuxarm.org itself serves the
+## repositories directly as a last resort.
+##
+Server = http://mirror.archlinuxarm.org/$arch/$repo
+Server = http://mirrors.ocf.berkeley.edu/archlinuxarm/$arch/$repo
+Server = http://archlinuxarm.org/$arch/$repo

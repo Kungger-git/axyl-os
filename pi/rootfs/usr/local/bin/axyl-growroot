@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Expand the root partition and filesystem to the full SD card, once.
+set -euo pipefail
+
+MARKER=/var/lib/axyl/grown
+[[ -e "$MARKER" ]] && exit 0
+
+root_src="$(findmnt -n -o SOURCE /)"
+root_dev="$(readlink -f "$root_src")"
+disk_name="$(lsblk -no PKNAME "$root_dev" 2>/dev/null | head -n1 | tr -d '[:space:]')"
+part_num="$(cat "/sys/class/block/$(basename "$root_dev")/partition" 2>/dev/null || true)"
+
+if [[ -n "$disk_name" && -n "$part_num" ]]; then
+    disk="/dev/$disk_name"
+    if command -v growpart >/dev/null 2>&1; then
+        # growpart exits 1 when the partition already fills the disk.
+        growpart "$disk" "$part_num" || true
+    else
+        parted -s "$disk" resizepart "$part_num" 100% || true
+        partprobe "$disk" 2>/dev/null || true
+    fi
+    resize2fs "$root_dev" || true
+fi
+
+install -d "$(dirname "$MARKER")"
+touch "$MARKER"

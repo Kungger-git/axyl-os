@@ -1,0 +1,12 @@
+[terminal]
+vt = 7
+
+[default_session]
+command = "agreety --cmd /usr/local/bin/start-hyprland-session"
+user = "greeter"
+
+# Raspberry Pi image: autologin straight into Hyprland as user axyl.
+# axyl-install writes this file without the initial_session block.
+[initial_session]
+command = "/usr/local/bin/start-hyprland-session"
+user = "axyl"

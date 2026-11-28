@@ -1,0 +1,443 @@
+#!/usr/bin/env bash
+# Axyl Linux installer for the Raspberry Pi -- full-disk ext4, stock firmware boot.
+#
+# Interactive:
+#     sudo axyl-install
+#
+# Unattended:
+#     sudo axyl-install --auto --disk /dev/nvme0n1 --yes --password '...'
+#
+# The target disk is erased. The disk hosting the running system is refused.
+set -euo pipefail
+umask 022
+
+OS_LABEL="Arch Linux ARM / Raspberry Pi"
+PKG_LIST="/usr/local/share/axyl/packages.target"
+START_WRAPPER="/usr/local/bin/start-hyprland-session"
+CONFIG_TEMPLATE="/usr/local/share/axyl/config.txt"
+CMDLINE_TEMPLATE="/usr/local/share/axyl/cmdline.txt"
+PACSTRAP="/usr/bin/pacstrap"
+GENFSTAB="/usr/bin/genfstab"
+ARCH_CHROOT="/usr/bin/arch-chroot"
+
+# Execute the helpers through bash: a direct exec of a script in a lower
+# overlay layer can return EACCES even when the file is mode 755.
+run_pacstrap()    { bash "$PACSTRAP" "$@"; }
+run_genfstab()    { bash "$GENFSTAB" "$@"; }
+run_arch_chroot() { bash "$ARCH_CHROOT" "$@"; }
+
+ACCENT='\e[38;2;217;119;87m'
+GREEN='\e[38;2;80;250;123m'
+RED='\e[38;2;255;85;85m'
+MUTED='\e[38;2;110;114;144m'
+RESET='\e[0m'
+
+info() { echo -e "${ACCENT}==> ${RESET}$*"; }
+ok()   { echo -e "${GREEN} ok ${RESET}$*"; }
+warn() { echo -e "${RED} !  ${RESET}$*" >&2; }
+die()  { echo -e "${RED}ERR ${RESET}$*" >&2; exit 1; }
+note() { echo -e "${MUTED}    $*${RESET}"; }
+
+AUTO=0
+ASSUME_YES=0
+DISK=""
+PASSWORD="${AXYL_PASSWORD:-}"
+TARGET_USER="${AXYL_USER:-axyl}"
+TARGET_HOSTNAME="${AXYL_HOSTNAME:-axyl}"
+TARGET_TIMEZONE="${AXYL_TIMEZONE:-Asia/Manila}"
+DISKS=()
+
+usage() {
+    cat <<EOF
+Axyl Linux installer ($OS_LABEL)
+
+Usage: sudo axyl-install [options]
+
+  --auto                 unattended mode (requires --disk and --yes)
+  --disk DEVICE          target disk, e.g. /dev/nvme0n1 or /dev/sda
+  --password PASS        password for the new user (or use AXYL_PASSWORD)
+  --yes, -y              skip the erase confirmation
+  --user NAME            account name (default: axyl)
+  --hostname NAME        hostname (default: axyl)
+  --timezone ZONE        timezone (default: Asia/Manila)
+  --help                 show this help
+
+Interactive mode lists internal disks, asks for a password, and requires
+the word ERASE before partitioning. The disk is erased completely.
+
+The target is written with an MBR table: a 512 MiB FAT32 boot partition and
+an ext4 root partition. No GRUB and no UEFI firmware are involved.
+EOF
+}
+
+while (($#)); do
+    case "$1" in
+        --auto) AUTO=1 ;;
+        --yes|-y) ASSUME_YES=1 ;;
+        --disk) DISK="${2:-}"; shift ;;
+        --password) PASSWORD="${2:-}"; shift ;;
+        --user) TARGET_USER="${2:-}"; shift ;;
+        --hostname) TARGET_HOSTNAME="${2:-}"; shift ;;
+        --timezone) TARGET_TIMEZONE="${2:-}"; shift ;;
+        --help|-h) usage; exit 0 ;;
+        *) die "Unknown argument: $1" ;;
+    esac
+    shift
+done
+
+[[ $EUID -eq 0 ]] || die "Run as root: sudo axyl-install"
+[[ -f "$PKG_LIST" ]] || die "Missing package manifest: $PKG_LIST"
+[[ -x "$START_WRAPPER" ]] || die "Missing session wrapper: $START_WRAPPER"
+[[ -f "$CONFIG_TEMPLATE" && -f "$CMDLINE_TEMPLATE" ]] \
+    || die "Missing boot templates in /usr/local/share/axyl"
+[[ "$TARGET_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "Invalid user name: $TARGET_USER"
+[[ "$TARGET_USER" != "root" ]] || die "Refusing to create the root account as the desktop user"
+[[ "$TARGET_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] \
+    || die "Invalid hostname: $TARGET_HOSTNAME"
+[[ -f "/usr/share/zoneinfo/$TARGET_TIMEZONE" ]] \
+    || die "Invalid timezone: $TARGET_TIMEZONE"
+
+if [[ -z "$PASSWORD" ]]; then
+    [[ -t 0 ]] || die "No password supplied; use --password or AXYL_PASSWORD"
+    read -rsp "Password for $TARGET_USER: " PASSWORD; echo
+    read -rsp "Confirm password: " PASSWORD_CONFIRM; echo
+    [[ "$PASSWORD" == "$PASSWORD_CONFIRM" ]] || die "Passwords do not match"
+fi
+[[ -n "$PASSWORD" ]] || die "Password must not be empty"
+[[ "$PASSWORD" != *$'\n'* ]] || die "Password must not contain a newline"
+[[ "$PASSWORD" != *:* ]] || die "Password must not contain a colon"
+if (( ${#PASSWORD} < 8 )); then
+    warn "Password is shorter than 8 characters"
+fi
+
+root_disk() {
+    local src pk
+    src="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+    [[ -b "$src" ]] || return 0
+    pk="$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1 | tr -d '[:space:]')"
+    if [[ -n "$pk" ]]; then
+        printf '/dev/%s\n' "$pk"
+    else
+        printf '%s\n' "$src"
+    fi
+}
+
+is_usb() {
+    [[ "$(lsblk -dno TRAN "$1" 2>/dev/null | tr -d '[:space:]')" == "usb" ]]
+}
+
+part_name() {
+    local disk=$1 num=$2
+    if [[ "$disk" =~ [0-9]$ ]]; then
+        printf '%sp%s\n' "$disk" "$num"
+    else
+        printf '%s%s\n' "$disk" "$num"
+    fi
+}
+
+validate_disk() {
+    [[ -b "$DISK" ]] || die "Not a block device: $DISK"
+    [[ "$(lsblk -dno TYPE "$DISK" 2>/dev/null | tr -d '[:space:]')" == "disk" ]] \
+        || die "Refusing non-whole-disk target: $DISK"
+    case "$(basename "$DISK")" in
+        *boot[0-9]|*rpmb) die "Refusing eMMC boot/RPMB partition: $DISK" ;;
+    esac
+    [[ "$DISK" != "$(root_disk)" ]] || die "Refusing to install over the live/root disk"
+
+    local bytes
+    bytes="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
+    (( bytes >= 8 * 1024 * 1024 * 1024 )) \
+        || die "Target disk is smaller than 8 GiB"
+
+    if lsblk -no MOUNTPOINTS "$DISK" 2>/dev/null | grep -q '[^[:space:]]'; then
+        die "Unmount all partitions on $DISK before installing"
+    fi
+    if is_usb "$DISK"; then
+        warn "Target is a USB disk: the Pi must boot from USB for this to work"
+    fi
+}
+
+list_disks() {
+    local name size type tran model dev
+    DISKS=()
+    while read -r name size type tran model; do
+        [[ "$type" == "disk" ]] || continue
+        # eMMC boot/RPMB partitions report TYPE=disk on CM4/CM5 and must never
+        # be offered as an install target.
+        case "$name" in loop*|sr*|zram*|mmcblk*boot*|mmcblk*rpmb) continue ;; esac
+        dev="/dev/$name"
+        [[ "$dev" == "$(root_disk)" ]] && continue
+        DISKS+=("$dev")
+        printf '  %2d) %-14s %-8s %-6s %s\n' \
+            "${#DISKS[@]}" "$dev" "$size" "${tran:--}" "${model:-Unknown}"
+    done < <(lsblk -dno NAME,SIZE,TYPE,TRAN,MODEL 2>/dev/null)
+}
+
+choose_disk() {
+    local choice
+    info "Available disks:"
+    list_disks
+    [[ ${#DISKS[@]} -gt 0 ]] || die "No usable disks found"
+    echo ""
+    echo -ne "${ACCENT}Select disk [1-${#DISKS[@]}]: ${RESET}"
+    read -r choice
+    [[ "$choice" =~ ^[0-9]+$ ]] || die "Invalid selection"
+    (( choice >= 1 && choice <= ${#DISKS[@]} )) || die "Invalid selection"
+    DISK="${DISKS[$((choice - 1))]}"
+    validate_disk
+}
+
+confirm_erase() {
+    if (( AUTO )); then
+        (( ASSUME_YES )) || die "--auto requires --yes after you have checked --disk"
+        return
+    fi
+    if (( ASSUME_YES )); then
+        return
+    fi
+    echo ""
+    warn "This will ERASE $DISK completely."
+    echo -ne "${ACCENT}Type ERASE to continue: ${RESET}"
+    local answer
+    read -r answer
+    [[ "$answer" == "ERASE" ]] || die "Aborted"
+}
+
+wait_network() {
+    command -v nmcli >/dev/null 2>&1 || return 0
+    info "Waiting for NetworkManager..."
+    local i
+    for i in {1..30}; do
+        if nmcli -t -f STATE general status 2>/dev/null | grep -q '^connected'; then
+            ok "Network connected"
+            return 0
+        fi
+        sleep 1
+    done
+    warn "No network connection detected; run_pacstrap may fail."
+}
+
+partition_disk() {
+    info "Partitioning $DISK..."
+    if mountpoint -q /mnt; then
+        die "/mnt is already mounted"
+    fi
+
+    wipefs -af "$DISK" >/dev/null 2>&1 || true
+    parted -s "$DISK" mklabel msdos
+    parted -s "$DISK" unit MiB mkpart primary fat32 1 513
+    parted -s "$DISK" set 1 boot on
+    parted -s "$DISK" mkpart primary ext4 513 100%
+    partprobe "$DISK" 2>/dev/null || true
+    udevadm settle 2>/dev/null || true
+    sleep 1
+
+    local part1 part2
+    part1="$(part_name "$DISK" 1)"
+    part2="$(part_name "$DISK" 2)"
+    [[ -b "$part1" && -b "$part2" ]] || die "Partitions did not appear"
+
+    mkfs.fat -F32 -n AXYLBOOT "$part1"
+    mkfs.ext4 -F -L AXYLROOT "$part2"
+
+    mount "$part2" /mnt
+    mkdir -p /mnt/boot
+    mount "$part1" /mnt/boot
+    ok "Mounted $part2 at /mnt"
+}
+
+install_packages() {
+    local pkgs=()
+    mapfile -t pkgs < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$PKG_LIST")
+    (( ${#pkgs[@]} > 0 )) || die "Package manifest is empty"
+
+    info "Installing ${#pkgs[@]} packages..."
+    if ! run_pacstrap -K /mnt "${pkgs[@]}"; then
+        warn "run_pacstrap -K failed; retrying without keyring initialization"
+        run_pacstrap /mnt "${pkgs[@]}"
+    fi
+    run_genfstab -U /mnt >> /mnt/etc/fstab
+    sed -i -E '/[[:space:]]\/[[:space:]]+ext4[[:space:]]/ s/relatime/noatime/' \
+        /mnt/etc/fstab
+    sed -i -E '/[[:space:]]\/boot[[:space:]]+vfat/ { s/fmask=[0-7]+/fmask=0077/; s/dmask=[0-7]+/dmask=0077/ }' \
+        /mnt/etc/fstab
+    ok "Base system installed"
+}
+
+copy_payload() {
+    info "Copying Axyl configuration..."
+    install -d /mnt/etc/skel /mnt/usr/local/bin /mnt/etc/axyl /mnt/etc/greetd
+    install -d /mnt/usr/local/share/axyl
+    cp -a /etc/skel/. /mnt/etc/skel/
+    # Brave is x86_64-only; the Pi ships Chromium.
+    sed -i 's/brave-browser\.desktop/chromium.desktop/g' \
+        /mnt/etc/skel/.config/mimeapps.list 2>/dev/null || true
+
+    install -Dm755 "$START_WRAPPER" /mnt/usr/local/bin/start-hyprland-session
+    install -Dm755 /usr/local/bin/chromium-wayland /mnt/usr/local/bin/chromium-wayland
+    install -Dm755 /usr/local/bin/axyl-setup /mnt/usr/local/bin/axyl-setup
+    install -Dm755 /usr/local/bin/axyl-game /mnt/usr/local/bin/axyl-game
+
+    rm -f /mnt/etc/os-release
+    install -Dm644 /etc/os-release /mnt/etc/os-release
+    install -Dm644 /etc/os-release /mnt/usr/lib/os-release
+    install -Dm644 /etc/axyl/variant /mnt/etc/axyl/variant
+    install -Dm644 /etc/pacman.conf /mnt/etc/pacman.conf
+    install -Dm644 /etc/pacman.d/mirrorlist /mnt/etc/pacman.d/mirrorlist
+    install -Dm644 /etc/issue /mnt/etc/issue
+    install -Dm644 /etc/pacman.d/hooks/99-axyl-os-release.hook \
+        /mnt/etc/pacman.d/hooks/99-axyl-os-release.hook
+    install -Dm644 /etc/mkinitcpio.conf /mnt/etc/mkinitcpio.conf
+    [[ -f /etc/locale.conf ]] && install -Dm644 /etc/locale.conf /mnt/etc/locale.conf
+
+    # Keep the Pi boot templates for axyl-install on the installed system.
+    install -Dm644 "$CONFIG_TEMPLATE" /mnt/usr/local/share/axyl/config.txt
+    install -Dm644 "$CMDLINE_TEMPLATE" /mnt/usr/local/share/axyl/cmdline.txt
+    install -Dm644 "$PKG_LIST" /mnt/usr/local/share/axyl/packages.target
+
+    install -Dm644 /etc/sysctl.d/99-zram.conf /mnt/etc/sysctl.d/99-zram.conf
+    install -Dm644 /etc/systemd/zram-generator.conf \
+        /mnt/etc/systemd/zram-generator.conf
+
+    cat > /mnt/etc/greetd/config.toml <<'EOF'
+[terminal]
+vt = 7
+
+[default_session]
+command = "agreety --cmd /usr/local/bin/start-hyprland-session"
+user = "greeter"
+EOF
+
+    printf '%s\n' "$TARGET_HOSTNAME" > /mnt/etc/hostname
+    cat > /mnt/etc/hosts <<EOF
+127.0.0.1   localhost
+::1         localhost
+127.0.1.1   $TARGET_HOSTNAME.localdomain $TARGET_HOSTNAME
+EOF
+
+    echo 'en_US.UTF-8 UTF-8' > /mnt/etc/locale.gen
+    echo 'LANG=en_US.UTF-8' > /mnt/etc/locale.conf
+    echo 'KEYMAP=us' > /mnt/etc/vconsole.conf
+    ok "Payload copied"
+}
+
+configure_system() {
+    info "Configuring users, locale, services..."
+
+    run_arch_chroot /mnt bash -c '
+        for g in wheel audio video render input storage optical network; do
+            getent group "$g" >/dev/null || groupadd "$g"
+        done
+    '
+
+    run_arch_chroot /mnt bash -c 'getent group greeter >/dev/null || groupadd -r greeter; getent passwd greeter >/dev/null || useradd -r -M -d /var/lib/greetd -s /usr/bin/nologin greeter'
+    run_arch_chroot /mnt useradd -m -G wheel,audio,video,render,input,storage,optical,network \
+        -s /bin/zsh "$TARGET_USER"
+    printf '%s:%s\n' "$TARGET_USER" "$PASSWORD" | run_arch_chroot /mnt chpasswd
+    run_arch_chroot /mnt usermod -L root >/dev/null 2>&1 || true
+
+    printf '%%wheel ALL=(ALL:ALL) ALL\n' > /mnt/etc/sudoers.d/10-wheel
+    chmod 0440 /mnt/etc/sudoers.d/10-wheel
+    chown root:root /mnt/etc/sudoers.d/10-wheel
+
+    run_arch_chroot /mnt ln -sf "/usr/share/zoneinfo/$TARGET_TIMEZONE" /etc/localtime
+    # The Pi has no RTC; hwclock is a no-op but must not fail the install.
+    run_arch_chroot /mnt hwclock --systohc >/dev/null 2>&1 || true
+    run_arch_chroot /mnt locale-gen
+    run_arch_chroot /mnt sudo -u "$TARGET_USER" -H xdg-user-dirs-update
+    if [[ -x "/mnt/home/$TARGET_USER/.config/theme/render.py" ]]; then
+        run_arch_chroot /mnt sudo -u "$TARGET_USER" -H \
+            env HOME="/home/$TARGET_USER" \
+            "/home/$TARGET_USER/.config/theme/render.py" || true
+    fi
+    run_arch_chroot /mnt fc-cache -f >/dev/null 2>&1 || true
+
+    run_arch_chroot /mnt systemctl enable \
+        NetworkManager.service greetd.service bluetooth.service getty@tty2.service \
+        systemd-timesyncd.service fstrim.timer earlyoom.service
+    run_arch_chroot /mnt systemctl disable NetworkManager-wait-online.service || true
+    run_arch_chroot /mnt systemctl set-default graphical.target
+    ok "System configured"
+}
+
+install_initramfs() {
+    info "Generating initramfs..."
+    run_arch_chroot /mnt mkinitcpio -P
+}
+
+write_boot_config() {
+    info "Writing Raspberry Pi boot configuration..."
+    local part2 partuuid
+    part2="$(part_name "$DISK" 2)"
+    partuuid="$(blkid -s PARTUUID -o value "$part2")"
+    [[ -n "$partuuid" ]] || die "Could not read PARTUUID for $part2"
+
+    install -Dm644 "$CONFIG_TEMPLATE" /mnt/boot/config.txt
+    sed "s/@PARTUUID@/$partuuid/" "$CMDLINE_TEMPLATE" > /mnt/boot/cmdline.txt
+    chmod 0644 /mnt/boot/cmdline.txt
+
+    # raspberrypi-bootloader puts the firmware on /boot. start5.elf/fixup5.dat
+    # only exist in newer packages; a missing pair breaks Pi 5 boot.
+    if [[ ! -e /mnt/boot/start5.elf || ! -e /mnt/boot/fixup5.dat ]]; then
+        warn "Pi 5 firmware files are missing from /mnt/boot (start5.elf/fixup5.dat)"
+    fi
+    ok "Boot configuration written"
+}
+
+cleanup() {
+    if mountpoint -q /mnt; then
+        umount -R /mnt 2>/dev/null || umount -Rl /mnt 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+if [[ -t 1 && "$AUTO" == 0 ]]; then
+    clear
+fi
+echo -e "${ACCENT}"
+cat <<'BANNER'
+     _   __  ____  __
+    / | / / / /\ \/ /
+   /  /|/ / / /  \  /
+  / /|  / / /___/ /
+ /_/ |_/_/_____/_/
+BANNER
+echo -e "${MUTED}         Axyl Linux Installer -- ${OS_LABEL}${RESET}"
+echo ""
+note "Firmware: Raspberry Pi (stock bootloader, MBR + FAT32 / ext4)"
+echo ""
+
+wait_network
+echo ""
+
+if [[ -n "$DISK" ]]; then
+    validate_disk
+else
+    (( AUTO )) && die "--auto requires --disk DEVICE"
+    choose_disk
+fi
+
+confirm_erase
+
+info "Installing Axyl Linux to $DISK"
+info "User: $TARGET_USER    Hostname: $TARGET_HOSTNAME    Timezone: $TARGET_TIMEZONE"
+echo ""
+
+partition_disk
+install_packages
+copy_payload
+configure_system
+install_initramfs
+write_boot_config
+
+sync
+info "Unmounting target..."
+umount -R /mnt 2>/dev/null || umount -Rl /mnt 2>/dev/null || true
+if mountpoint -q /mnt; then
+    warn "Target is still mounted; a lazy unmount was requested. Reboot to finish."
+fi
+ok "Installation complete."
+echo ""
+note "Power off, remove the SD card, and boot from $DISK."
+note "On a Pi 4, USB boot requires the EEPROM boot order to include USB."
+note "Log in as $TARGET_USER with the password you supplied."

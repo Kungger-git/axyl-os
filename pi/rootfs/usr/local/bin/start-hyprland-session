@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Start the Hyprland/Wayland session on the Raspberry Pi (greetd autologin).
+set -euo pipefail
+
+# greetd normally sets this; keep a fallback for direct TTY launches.
+if [[ -z "${XDG_RUNTIME_DIR:-}" || ! -d "${XDG_RUNTIME_DIR:-/nonexistent}" ]]; then
+    runtime_dir="/run/user/$(id -u)"
+    if [[ -d "$runtime_dir" ]]; then
+        export XDG_RUNTIME_DIR="$runtime_dir"
+    else
+        export XDG_RUNTIME_DIR="$(mktemp -d "${TMPDIR:-/tmp}/xdg-runtime-$(id -u).XXXXXX")"
+    fi
+fi
+
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=Hyprland
+export XDG_CURRENT_DESKTOP=Hyprland
+
+export QT_QPA_PLATFORM="wayland;xcb"
+export QT_QPA_PLATFORMTHEME=qt6ct
+export QT_STYLE_OVERRIDE=kvantum
+
+export MOZ_ENABLE_WAYLAND=1
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+
+# Platform hooks read by conf/variables.lua and conf/appearance.lua.
+# Chromium replaces Brave (brave-bin is x86_64-only); effects start off.
+export AXYL_PLATFORM=pi
+export AXYL_BROWSER=chromium-wayland
+export AXYL_PERF=1
+
+# vc4 KMS cursor planes are unreliable under wlroots; use a software cursor.
+export WLR_NO_HARDWARE_CURSORS=1
+
+# QEMU smoke tests have no render node unless virgl is enabled. ARM guests
+# expose no DMI, so check the device tree as well.
+if grep -qiE 'dummy-virt|qemu' /proc/device-tree/compatible 2>/dev/null \
+        || grep -qiE 'qemu|kvm' /sys/class/dmi/id/product_name \
+            /sys/class/dmi/id/sys_vendor 2>/dev/null; then
+    if [[ ! -e /dev/dri/renderD128 ]]; then
+        export WLR_RENDERER="${WLR_RENDERER:-pixman}"
+    fi
+fi
+
+if [[ -x "$HOME/.config/theme/render.py" ]]; then
+    "$HOME/.config/theme/render.py" || true
+fi
+
+exec dbus-run-session start-hyprland

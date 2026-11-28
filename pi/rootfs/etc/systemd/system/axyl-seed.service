@@ -1,0 +1,16 @@
+[Unit]
+Description=Apply Raspberry Pi Imager / wpa_supplicant seed configuration
+ConditionPathExists=|/boot/wpa_supplicant.conf
+ConditionPathExists=|/boot/custom.toml
+Wants=NetworkManager.service
+After=NetworkManager.service
+Before=greetd.service
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/bin/nm-online -q --timeout=20
+ExecStart=/usr/local/bin/axyl-seed
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

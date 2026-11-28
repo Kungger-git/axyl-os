@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Runs inside the aarch64 builder container. Creates the 8 GiB raw image,
+# installs Arch Linux ARM into it, seals it, and writes it to $AXYL_OUT.
+set -euo pipefail
+
+SRC="${AXYL_SRC:-/src}"
+OUT="${AXYL_OUT:-/out}"
+VERSION="${AXYL_VERSION:?AXYL_VERSION is required}"
+IMAGE_NAME="axyl-pi-${VERSION}-aarch64.img"
+SIZE="${AXYL_IMAGE_SIZE:-8G}"
+XZ_LEVEL="${AXYL_XZ_LEVEL:-6}"
+RAW="/tmp/${IMAGE_NAME}"
+
+ACCENT='\e[38;2;217;119;87m'
+GREEN='\e[38;2;80;250;123m'
+RED='\e[38;2;255;85;85m'
+MUTED='\e[38;2;110;114;144m'
+RESET='\e[0m'
+
+info() { echo -e "${ACCENT}==> ${RESET}$*"; }
+ok()   { echo -e "${GREEN} ok ${RESET}$*"; }
+warn() { echo -e "${RED} !  ${RESET}$*" >&2; }
+die()  { echo -e "${RED}ERR ${RESET}$*" >&2; exit 1; }
+note() { echo -e "${MUTED}    $*${RESET}"; }
+
+[[ "$(uname -m)" == "aarch64" ]] \
+    || die "This build must run on aarch64 (use an arm64 host or the arm64 runner)"
+[[ -f "$SRC/pi/packages" ]] || die "Missing $SRC/pi/packages"
+
+info "Preparing the builder (keyring + build tooling)"
+pacman-key --init >/dev/null 2>&1
+pacman-key --populate archlinuxarm >/dev/null 2>&1
+install -Dm644 "$SRC/pi/pacman.conf" /etc/pacman.conf
+install -Dm644 "$SRC/pi/mirrorlist" /etc/pacman.d/mirrorlist
+pacman -Syy --noconfirm >/dev/null
+pacman -S --noconfirm --needed \
+    arch-install-scripts dosfstools e2fsprogs parted gptfdisk cloud-utils xz \
+    util-linux >/dev/null
+ok "Builder ready"
+
+WORK="$(mktemp -d /tmp/axyl-pi-build-XXXXXX)"
+ROOT="$WORK/root"
+LOOP=""
+mkdir -p "$ROOT"
+
+cleanup() {
+    mountpoint -q "$ROOT/boot" 2>/dev/null && umount "$ROOT/boot" 2>/dev/null || true
+    mountpoint -q "$ROOT" 2>/dev/null && umount "$ROOT" 2>/dev/null || true
+    [[ -n "$LOOP" ]] && losetup -d "$LOOP" 2>/dev/null || true
+    rm -rf "$WORK" "$RAW"
+}
+trap cleanup EXIT
+
+info "Creating a $SIZE sparse image"
+truncate -s "$SIZE" "$RAW"
+
+parted -s "$RAW" mklabel msdos
+parted -s "$RAW" unit MiB mkpart primary fat32 1 513
+parted -s "$RAW" set 1 boot on
+parted -s "$RAW" mkpart primary ext4 513 100%
+
+LOOP="$(losetup -Pf --show "$RAW")"
+mkfs.fat -F32 -n AXYLBOOT "${LOOP}p1"
+mkfs.ext4 -F -L AXYLROOT "${LOOP}p2"
+
+mount "${LOOP}p2" "$ROOT"
+mkdir -p "$ROOT/boot"
+mount "${LOOP}p1" "$ROOT/boot"
+ok "Partitioned and mounted ${LOOP}"
+
+# ALARM mirrors for pacstrap and for the installed system.
+install -Dm644 "$SRC/pi/mirrorlist" /etc/pacman.d/mirrorlist
+install -Dm644 "$SRC/pi/mirrorlist" "$ROOT/etc/pacman.d/mirrorlist"
+
+mapfile -t PKGS < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$SRC/pi/packages")
+(( ${#PKGS[@]} > 0 )) || die "pi/packages is empty"
+info "Installing ${#PKGS[@]} packages (this takes a while)"
+pacstrap -C "$SRC/pi/pacman.conf" -K "$ROOT" "${PKGS[@]}"
+
+# pacman ships its own pacman.conf/mirrorlist; keep the Axyl ones.
+install -Dm644 "$SRC/pi/pacman.conf" "$ROOT/etc/pacman.conf"
+install -Dm644 "$SRC/pi/mirrorlist" "$ROOT/etc/pacman.d/mirrorlist"
+
+info "Copying skel and the Pi overlay"
+cp -a "$SRC/skel/." "$ROOT/etc/skel/"
+cp -a "$SRC/pi/rootfs/." "$ROOT/"
+
+install -Dm644 "$SRC/pi/boot/config.txt" "$ROOT/usr/local/share/axyl/config.txt"
+install -Dm644 "$SRC/pi/boot/cmdline.txt" "$ROOT/usr/local/share/axyl/cmdline.txt"
+install -Dm644 "$SRC/pi/packages.target" "$ROOT/usr/local/share/axyl/packages.target"
+
+install -Dm755 "$SRC/pi/customize_rootfs.sh" "$ROOT/root/customize_rootfs.sh"
+info "Configuring the image (locale, user, services, initramfs)"
+arch-chroot "$ROOT" /root/customize_rootfs.sh
+rm -f "$ROOT/root/customize_rootfs.sh"
+
+PARTUUID="$(blkid -s PARTUUID -o value "${LOOP}p2")"
+[[ -n "$PARTUUID" ]] || die "Could not read the root PARTUUID"
+install -Dm644 "$SRC/pi/boot/config.txt" "$ROOT/boot/config.txt"
+sed "s/@PARTUUID@/$PARTUUID/" "$SRC/pi/boot/cmdline.txt" > "$ROOT/boot/cmdline.txt"
+chmod 0644 "$ROOT/boot/cmdline.txt"
+ok "Boot configuration written (PARTUUID $PARTUUID)"
+
+# Fail the build here rather than shipping an unbootable card.
+for f in Image initramfs-linux.img config.txt cmdline.txt start4.elf fixup4.dat; do
+    [[ -e "$ROOT/boot/$f" ]] || die "Missing /boot/$f in the built image"
+done
+[[ -e "$ROOT/boot/overlays/vc4-kms-v3d.dtbo" ]] \
+    || die "Missing the vc4-kms-v3d overlay (raspberrypi-bootloader)"
+if [[ -e "$ROOT/boot/start5.elf" && -e "$ROOT/boot/fixup5.dat" ]]; then
+    ok "Pi 5 firmware present"
+else
+    warn "Pi 5 firmware missing (start5.elf/fixup5.dat); Pi 5 will not boot"
+fi
+
+sync
+umount "$ROOT/boot"
+umount "$ROOT"
+losetup -d "$LOOP"
+LOOP=""
+
+info "Compressing with xz -$XZ_LEVEL"
+mkdir -p "$OUT"
+xz "-$XZ_LEVEL" -T0 -k "$RAW"
+mv "$RAW.xz" "$OUT/$IMAGE_NAME.xz"
+( cd "$OUT" && sha256sum "$IMAGE_NAME.xz" > "$IMAGE_NAME.xz.sha256" )
+
+SHA="$(cut -d' ' -f1 "$OUT/$IMAGE_NAME.xz.sha256")"
+cat > "$OUT/axyl-pi-manifest.txt" <<EOF
+variant=pi
+version=$VERSION
+image=$IMAGE_NAME.xz
+sha256=$SHA
+arch=aarch64
+built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+profile=axyl-pi
+EOF
+
+ok "Image written to $OUT/$IMAGE_NAME.xz"
+note "sha256: $SHA"

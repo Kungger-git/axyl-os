@@ -1,0 +1,17 @@
+# Arch Linux ARM aarch64 root filesystem used as the image builder.
+#
+# Nothing is installed here: tools/build-pi-image.sh runs inside this image and
+# pulls its own build tooling from the ALARM mirrors. Keeping the Dockerfile to
+# a single COPY means the layer is the upstream tarball and nothing else.
+FROM alpine:3.20 AS fetch
+
+ARG ALARM_TARBALL=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+
+RUN apk add --no-cache curl tar \
+ && curl -fsSL "$ALARM_TARBALL" -o /tmp/alarm.tar.gz \
+ && mkdir -p /alarm \
+ && tar -xzf /tmp/alarm.tar.gz -C /alarm
+
+FROM scratch
+COPY --from=fetch /alarm/ /
+CMD ["/bin/bash"]

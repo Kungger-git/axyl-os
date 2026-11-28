@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = filesystem
+
+[Action]
+Description = Restoring Axyl Linux os-release branding...
+When = PostTransaction
+Exec = /bin/sh -c 'test /etc/os-release -ef /usr/lib/os-release || /usr/bin/install -Dm644 /etc/os-release /usr/lib/os-release'

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Chromium on Wayland. --password-store=basic avoids an unlock prompt for the
+# gnome-keyring login keyring, which is never unlocked under greetd autologin.
+set -euo pipefail
+
+exec chromium \
+    --ozone-platform=wayland \
+    --password-store=basic \
+    "$@"

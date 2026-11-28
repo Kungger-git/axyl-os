@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $EUID -ne 0 ]]; then
+    echo "Run as root: sudo axyl-setup" >&2
+    exit 1
+fi
+REALUSER="${SUDO_USER:-}"
+if [[ -z "$REALUSER" || "$REALUSER" == "root" ]]; then
+    echo "Run with sudo from your normal user account." >&2
+    exit 1
+fi
+
+echo "==> Axyl Linux post-install setup (Raspberry Pi)"
+
+cat > /etc/greetd/config.toml <<'EOF'
+[terminal]
+vt = 7
+
+[default_session]
+command = "agreety --cmd /usr/local/bin/start-hyprland-session"
+user = "greeter"
+EOF
+
+for svc in NetworkManager greetd bluetooth systemd-timesyncd getty@tty2 \
+           fstrim.timer earlyoom.service; do
+    if systemctl cat "$svc" &>/dev/null; then
+        systemctl enable "$svc"
+    fi
+done
+systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
+systemctl set-default graphical.target
+
+sudo -u "$REALUSER" xdg-user-dirs-update
+if [[ -x "/home/$REALUSER/.config/theme/render.py" ]]; then
+    sudo -u "$REALUSER" env HOME="/home/$REALUSER" \
+        "/home/$REALUSER/.config/theme/render.py" || true
+fi
+
+echo ""
+echo "Setup complete. Reboot to start the Hyprland desktop."
