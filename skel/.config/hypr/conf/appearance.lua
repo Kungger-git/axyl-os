@@ -7,6 +7,13 @@
 local p = require("conf.palette")
 local d = require("conf.design")
 
+-- AXYL_PERF=1 starts with shadow, blur and animations off (the Raspberry Pi
+-- image sets it). hypr-effects can still switch them at runtime.
+local perf = (function()
+  local ok, value = pcall(function() return os.getenv("AXYL_PERF") end)
+  return ok and value == "1"
+end)()
+
 -- Hyprland colour type: "rgba(RRGGBBAA)" / "rgb(RRGGBB)".
 local function rgba(hex, alpha)
   return "rgba(" .. hex .. (alpha or "ff") .. ")"
@@ -34,7 +41,7 @@ hl.config({
     inactive_opacity = 1.0,
 
     shadow = {
-      enabled      = d.shadow,
+      enabled      = d.shadow and not perf,
       range        = d.shadow_range,
       render_power = d.shadow_power,
       color        = rgba("000000", "b3"),
@@ -43,7 +50,7 @@ hl.config({
     -- Blur is a per-design choice: the flat and chunky designs turn it off
     -- entirely to save GPU time.
     blur = {
-      enabled        = d.blur,
+      enabled        = d.blur and not perf,
       size           = d.blur_size,
       passes         = d.blur_passes,
       ignore_opacity = false,
@@ -51,7 +58,7 @@ hl.config({
     },
   },
 
-  animations = { enabled = true },
+  animations = { enabled = not perf },
 
   dwindle = {
     -- NOTE: `dwindle.pseudotile` was removed from Hyprland. Pseudotiling is now
