@@ -308,6 +308,8 @@ the live build.
   installed services; uses `systemctl` on Arch and `sv` on Artix. It also offers a
   "Network wait-online" boot toggle and a "Hyprland effects" switch that turns
   blur, shadows, and animations off at runtime.
+- **Wi-Fi menu**: `Super + Shift + N` opens a Rofi list of visible networks from
+  `nmcli`, with a password prompt, disconnect, and rescan.
 - **Theme engine**: `~/.config/theme/render.py` renders Hyprland, Waybar,
   Mako/Rofi, Foot/Kitty, Starship, Neovim, Cava, KDE, Qt6ct, and GTK. Colours
   and layout both come from `~/.config/theme/palette.json`; the four shipped
@@ -402,6 +404,7 @@ All bindings use **Super**.
 | `Super + E` | Dolphin |
 | `Super + Shift + Q` | Power menu |
 | `Super + Shift + M` | Services menu (Bluetooth, Wi-Fi, Docker, VPN, effects) |
+| `Super + Shift + N` | Wi-Fi menu (scan and join networks) |
 | `Super + Shift + R` | Reload Hyprland |
 | `Super + /` | Keybind cheat sheet |
 | `Super + Shift + T` | Theme picker |

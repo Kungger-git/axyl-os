@@ -207,6 +207,7 @@ file_permissions=(
     ["/etc/skel/.config/rofi/powermenu.sh"]="0:0:755"
     ["/etc/skel/.config/rofi/services.sh"]="0:0:755"
     ["/etc/skel/.config/rofi/keybinds.sh"]="0:0:755"
+    ["/etc/skel/.config/rofi/wifi.sh"]="0:0:755"
     ["/etc/skel/.config/theme/render.py"]="0:0:755"
     ["/etc/skel/.config/theme/themes.py"]="0:0:755"
 )
@@ -326,6 +327,7 @@ Hyprland **≥ 0.55** is required: if `~/.config/hypr/hyprland.lua` exists it is
 - Shared values (terminal, file manager, launcher, modifier) live in `conf/variables.lua`, which returns a table.
 - Colours come from `conf/palette.lua`, which is **generated** — never edit it.
 - Keybinds in `conf/keybinds.lua` all carry a `description`, because `rofi/keybinds.sh` builds the cheat sheet from `hyprctl binds -j`.
+- `conf/variables.lua` honours `AXYL_BROWSER` (default `brave-wayland`) and `conf/appearance.lua` honours `AXYL_PERF=1` (shadow, blur and animations off). The Pi branch sets both in `start-hyprland-session`; on x86 they are unset.
 - `hyprctl keyword` does not work with a Lua config on 0.5x; use `hyprctl eval "hl.config({...})"`. `hypr-effects` tries `eval` first and falls back to keywords for older releases.
 
 ### Theme engine
@@ -408,6 +410,7 @@ Helpers that are **not** auto-started (run them manually or from a bind): `bt-de
 - `rofi/powermenu.sh` — Lock (`hyprlock`), Logout (`hyprctl dispatch exit`), Reboot/Shutdown/Suspend via `loginctl`. Works on systemd and elogind.
 - `rofi/services.sh` — toggles Bluetooth, Early OOM, Wi-Fi adapters, and installed services (Docker/SSH/Apache/Proton VPN); plus NetworkManager wait-online (systemd) and the Hyprland effects switch. Detects systemd vs runit at runtime (`/run/systemd/system`), uses `systemctl` or `sv` + `runsvdir` symlinks; root actions via passwordless sudo, else `pkexec`. `--list` prints the menu without opening rofi.
 - `rofi/keybinds.sh` — reads `hyprctl binds -j` and renders the cheat sheet. `--list` prints text.
+- `rofi/wifi.sh` — scans and joins Wi-Fi networks through `nmcli`, with a rofi password prompt and a disconnect/rescan entry. `--list` prints the visible networks.
 
 ### Effects switch
 
@@ -455,6 +458,7 @@ All binds use **Super**. Source: `skel/.config/hypr/conf/keybinds.lua`.
 | `SUPER + L` | Lock (hyprlock) |
 | `SUPER + SHIFT + Q` | Power menu |
 | `SUPER + SHIFT + M` | Services menu |
+| `SUPER + SHIFT + N` | Wi-Fi menu |
 | `SUPER + SHIFT + E` | Exit Hyprland (`hyprshutdown` if present, else `hl.dsp.exit()`) |
 | `SUPER + SHIFT + R` | Reload Hyprland config |
 | `SUPER + SHIFT + B` | Reload Waybar |
