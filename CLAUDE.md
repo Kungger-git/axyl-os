@@ -478,8 +478,8 @@ Run mentally after every edit session:
   edits (`git status --short skel/` is empty).
 - `pi/packages` and `pi/packages.target` differ only by `cloud-utils` and
   build-only tooling.
-- No script calls `systemctl` conditionally on Artix-style detection, and no
-  script references `brave`, `mangohud`, `rpi-eeprom`, or `archiso`.
+- No script requires `brave`, `rpi-eeprom` or `archiso`; `axyl-game` must keep
+  skipping MangoHud when the binary is absent.
 - `skel/.local/share/nvim/lazy` is intact and `lazy-lock.json` matches it.
 
 ---
