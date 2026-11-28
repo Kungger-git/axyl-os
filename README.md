@@ -1,31 +1,36 @@
-# Axyl Linux
+# Axyl Linux — Raspberry Pi
 
-Axyl is a custom Linux live/install ISO built with `archiso`. It boots into a
+A dd-able 8 GiB image for Raspberry Pi that boots straight into a
 pre-configured **Hyprland / Wayland** desktop using the opencode dark palette
-(`#0a0a0a` background, `#fab283` accent). The live session starts as user
-`axyl`; the installer creates a normal account with a real password and a
-greeter on the installed system.
+(`#0a0a0a` background, `#fab283` accent). The session starts automatically as
+user `axyl`; a Pi-native installer writes the same system to an NVMe or USB
+SSD.
 
-Two variants are available:
+| Board | Status | Boot |
+|---|---|---|
+| Raspberry Pi 4B | supported | SD, USB (EEPROM boot order) |
+| CM4 / CM5 | supported | eMMC, NVMe, USB |
+| Raspberry Pi 5 | experimental | SD, NVMe (PCIe HAT), USB |
 
-| Variant | Init system | UEFI bootloader | Output |
-|---|---|---|---|
-| `arch` | systemd | GRUB | `axyl-out/arch/axyl-arch-*.iso` |
-| `artix` | runit | GRUB | `axyl-out/artix/axyl-artix-*.iso` |
+- Base: **Arch Linux ARM (aarch64)** with **systemd**. There is no Artix or
+  runit variant on ARM.
+- Boot: the stock Pi firmware chain (`config.txt`, `cmdline.txt`, `Image`,
+  `initramfs-linux.img`). No GRUB, no UEFI.
+- Image: MBR, 512 MiB FAT32 boot partition plus an ext4 root partition that
+  grows to fill the card on first boot.
+- Desktop: Hyprland, Waybar, Mako, Rofi, Foot, Chromium, PipeWire, Dolphin,
+  Neovim — the same configuration as the x86 builds, with effects off by
+  default for the Pi's GPU.
 
-Both variants identify as **Axyl Linux** in `/etc/os-release` and
-`/usr/lib/os-release`; the underlying base remains visible through `ID=arch`
-or `ID=artix`.
-
-Both build inside Docker; no native Arch or Artix host is required.
+This branch (`pi`) is Pi-only and long-lived. The x86 ISO tree lives on
+`master`.
 
 ---
 
 ## Screenshots
 
-Captured from the built ISO running in QEMU (1600×900 framebuffer, Hyprland on
-software GL), not mock-ups. The session was driven over QMP with
-`tools/qmp.py`; the only edits are crops and the downscale to README width.
+The desktop is the shared Axyl configuration; these were captured from a
+Hyprland session at 1600×900.
 
 ### Designs
 
@@ -38,17 +43,10 @@ software GL), not mock-ups. The session was driven over QMP with
 | ![amber](docs/screenshots/design-amber.png) | ![violet](docs/screenshots/design-violet.png) |
 
 Switch with `Super + Shift + T` (the picker previews on highlight) or
-`~/.config/theme/themes.py set <name>`.
+`~/.config/theme/themes.py set <name>`. The Pi image starts on `ember` with
+blur, shadows and animations disabled; `hypr-effects full` turns them back on.
 
-### Boot and install
-
-| Live UEFI boot menu (systemd-boot) | `axyl-install` |
-|---|---|
-| ![Boot menu](docs/screenshots/boot-menu.png) | ![Installer](docs/screenshots/installer.png) |
-
-![Installer running](docs/screenshots/installer.gif)
-
-### Desktop menus
+### Menus
 
 | Theme picker (`Super + Shift + T`) | App launcher (`Super + D`) |
 |---|---|
@@ -56,400 +54,300 @@ Switch with `Super + Shift + T` (the picker previews on highlight) or
 | Power menu (`Super + Shift + Q`) | Services menu (`Super + Shift + M`) |
 | ![Power menu](docs/screenshots/power-menu.png) | ![Services menu](docs/screenshots/services.png) |
 
-### Gaming
-
-`axyl-game` runs a title under GameMode with MangoHud (or inside a nested
-gamescope window with `--gamescope`). SuperTux here runs on the VM's software
-renderer, so the frame rate is far below what real hardware produces:
-
-![MangoHud overlay](docs/screenshots/gaming-mangohud.png)
-
 ---
 
-## Build
+## Requirements
+
+- A Raspberry Pi 4B (2 GB or more; 4 GB recommended), CM4, CM5, or a Pi 5.
+- A microSD card of at least 8 GB. The image is 8 GiB uncompressed; the root
+  filesystem is expanded to the card's real size on first boot.
+- A card reader on the machine you flash from.
+- A USB keyboard and an HDMI display for the first boot.
+
+## Download
+
+Tagged builds are published as split release assets (`pi-v*`). Reassemble and
+verify them with the bundled script:
 
 ```bash
-# Arch variant (systemd)
-./build.sh arch
-
-# Artix variant (runit)
-./build.sh artix
+./reassemble-image.sh axyl-pi-1.2.3-aarch64.img.xz
 ```
 
-The first build also builds a vendored `brave-bin` package from the AUR inside a
-throwaway Arch container. Brave is AUR-only, so the ISO itself never needs AUR
-access. Built ISOs, `SHA256SUMS`, and a small manifest are written under
-`axyl-out/<variant>/`.
-
-The builder images are rebuilt on each run. `mkarchiso` runs privileged inside
-Docker to create the loop-mounted ISO.
-
-### CI (GitHub Actions)
-
-`.github/workflows/build-isos.yml` builds both variants in parallel on
-GitHub-hosted runners. It runs on:
-
-- pushes to `master` that touch the build inputs, plus `v*` tags
-- pull requests that touch the build inputs
-- manual dispatch (`both`, `arch`, or `artix`)
-- a weekly schedule (Mondays 03:00 UTC)
-
-Each job frees runner disk space, ensures loop devices exist, and caches the
-vendored `brave-bin` package (refreshed monthly or when
-`docker/Dockerfile.brave` changes). The ISOs are 2.5–2.8 GB, so they are split
-into <1900 MiB parts before upload to stay under the 2 GiB per-file limit for
-artifacts and release assets.
-
-Every run uploads `axyl-iso-arch` / `axyl-iso-artix` artifacts (14 days) with
-the parts, `.sha256`, manifest, and `reassemble-iso.sh`. A `v*` tag also
-publishes a GitHub Release with the same files. Reassemble a downloaded ISO:
+## Flash
 
 ```bash
-./reassemble-iso.sh axyl-arch-2026.11.26-x86_64.iso
+sudo ./flash.sh                                  # newest image under axyl-out/pi
+sudo ./flash.sh axyl-out/pi/axyl-pi-*.img.xz     # explicit image
 ```
 
-Tagged builds use the tag (without the leading `v`) as the ISO version;
-branch and local builds keep the current date. Standard runners have no
-`/dev/kvm`, so CI verifies the checksum, El Torito boot record, initramfs, and
-EFI loader but does not boot the desktop.
-
-Optional repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
-authenticate the base-image pulls and avoid anonymous Docker Hub rate limits.
-
-Cut a release by pushing a `v*` tag:
+`flash.sh` lists only SD cards and USB disks, verifies the `.sha256`, asks you
+to type `FLASH`, and reads the written data back. Any other writer works too:
 
 ```bash
-git tag v1.2.0
-git push origin v1.2.0
+xz -dc axyl-pi-1.2.3-aarch64.img.xz \
+  | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-### Flash to USB
+## First boot
+
+1. Insert the card, connect HDMI and a keyboard, and power on.
+2. `axyl-growroot` expands the root partition and filesystem to the card's
+   full size (once, before the desktop starts).
+3. greetd autologins as `axyl` and Hyprland starts. **User `axyl` / password
+   `axyl`**, passwordless sudo. The root account is locked; use `sudo -i`.
+
+### Wi-Fi
+
+Either open the menu with `Super + Shift + N`, or seed the network before the
+first boot so the Pi comes up online:
+
+- `/boot/wpa_supplicant.conf` with `ssid="…"` and `psk="…"`, or
+- `/boot/custom.toml` written by Raspberry Pi Imager, which also sets the
+  hostname.
+
+`axyl-seed` applies the file through NetworkManager and deletes it. Both files
+are on the FAT partition, so they can be created from any OS.
+
+## Install to NVMe or USB SSD
+
+The running SD system installs itself onto a second disk:
 
 ```bash
-sudo ./flash.sh
-# or choose an ISO explicitly:
-sudo ./flash.sh axyl-out/arch/axyl-arch-*.iso
+sudo axyl-install                                    # interactive
+sudo axyl-install --auto --disk /dev/nvme0n1 --yes --password 'secret'
 ```
 
-`flash.sh` lists **USB devices only**, excludes the live/root disk, verifies the
-`.sha256` file when present, and requires you to type `FLASH` before writing.
-Internal disks are never offered.
-
-### Test in QEMU
-
-Hyprland needs a DRM/EGL-capable virtual GPU. Use `virtio-vga-gl` with an
-OpenGL display when available; otherwise use `-vga virtio` and a GL-capable
-display.
-
-The examples below use a disposable qcow2 disk. Never point `--disk` at a host
-disk: inside QEMU the test disk is `/dev/vda`.
-
-```bash
-ISO=axyl-out/arch/axyl-arch-*.iso   # or axyl-out/artix/axyl-artix-*.iso
-DISK="$HOME/axyl-test.qcow2"
-qemu-img create -f qcow2 "$DISK" 20G
-```
-
-Boot the live ISO in BIOS mode:
-
-```bash
-qemu-system-x86_64 \
-  -machine q35 -enable-kvm -cpu host -smp 2 -m 2048 \
-  -device virtio-vga-gl -vga none -display gtk,gl=on \
-  -nic user,model=virtio-net-pci \
-  -boot order=d,menu=off \
-  -drive file="$DISK",if=virtio,format=qcow2 \
-  -cdrom "$ISO"
-```
-
-UEFI live boot (requires `edk2-ovmf`):
-
-```bash
-cp /usr/share/ovmf/x64/OVMF_VARS.4m.fd /tmp/axyl-OVMF_VARS.fd
-
-qemu-system-x86_64 \
-  -machine q35 -enable-kvm -cpu host -smp 2 -m 2048 \
-  -device virtio-vga-gl -vga none -display gtk,gl=on \
-  -nic user,model=virtio-net-pci \
-  -drive if=pflash,format=raw,readonly=on,file=/usr/share/ovmf/x64/OVMF_CODE.4m.fd \
-  -drive if=pflash,format=raw,file=/tmp/axyl-OVMF_VARS.fd \
-  -boot order=d,menu=off \
-  -cdrom "$ISO"
-```
-
-The live session autologs in as `axyl` (password `axyl`; `root` is `toor`).
-Check the live desktop:
-
-```bash
-pactl info
-command -v brave dolphin nvim
-```
-
-Install to the disposable disk from inside the live session:
-
-```bash
-sudo axyl-install --auto --disk /dev/vda --yes --password axyl
-```
-
-The installer must finish with `ok Installation complete.` If it reports that
-the target is still mounted and a lazy unmount was requested, shut down the VM
-and boot the installed disk once before using it.
-
-Boot the installed system without the ISO attached:
-
-```bash
-qemu-system-x86_64 \
-  -machine q35 -enable-kvm -cpu host -smp 2 -m 2048 \
-  -device virtio-vga-gl -vga none -display gtk,gl=on \
-  -nic user,model=virtio-net-pci \
-  -boot order=c,menu=off \
-  -drive file="$DISK",if=virtio,format=qcow2
-```
-
-For a UEFI install, keep the two `-drive if=pflash` options from the UEFI live
-command and boot the installed disk with `-boot order=c`.
-
-The installed system starts greetd on tty7. Log in as `axyl` with the password
-passed to the installer, then verify Hyprland, Waybar, audio, Brave, Dolphin,
-and Neovim. `Ctrl+Alt+F2` should show a separate text login.
-
-Additional checks on the installed target:
-
-```bash
-# One Waybar pill per pack; a single-battery VM shows only the internal pill.
-~/.local/bin/waybar-battery BAT0
-~/.local/bin/battery-guard --status
-
-# Services menu (Super+Shift+M) lists only installed services.
-~/.config/rofi/services.sh --list
-
-# Time sync (systemd-timesyncd on Arch, chrony on Artix).
-timedatectl status        # Artix: chronyc tracking
-
-# Early microcode hook is present.
-grep '^HOOKS=' /etc/mkinitcpio.conf
-```
-
-Test both `arch` and `artix` ISOs. Audio startup is systemd-user based on Arch
-and uses the manual PipeWire branch on Artix; in both cases `pactl info` should
-report `/run/user/1000/pulse/native`.
-
----
-
-## Install
-
-The installer is a real full-disk ext4 installer for UEFI and BIOS:
-
-```bash
-# Interactive: lists internal disks, asks for a password, requires ERASE.
-sudo axyl-install
-
-# Unattended (erases /dev/sda):
-sudo axyl-install --auto --disk /dev/sda --yes --password 'choose-a-password'
-```
-
-Options: `--user`, `--hostname`, `--timezone`, `--allow-usb`. USB targets are
-refused by default. The live/root disk is always refused. The target disk is
-partitioned GPT: a 512 MiB EFI partition (UEFI) or 1 MiB BIOS boot partition,
-plus the rest as ext4.
+Options: `--auto`, `--disk`, `--password` (`AXYL_PASSWORD`), `--yes`,
+`--user`, `--hostname`, `--timezone` (defaults `axyl`/`axyl`/`Asia/Manila`).
 
 The installer:
 
-- installs the variant's package manifest from `/usr/local/share/axyl/`
-  (includes `pipewire-audio`, `iw`, and `wireless-regdb`);
-- copies the live `/etc/skel` (Hyprland, Waybar, Mako, Foot, Rofi, Neovim,
-  Dolphin/KDE, theme engine, Brave wrapper) to the target;
-- installs the vendored Brave package;
-- creates the user, sets the password, locks root, enables `wheel` sudo;
-- enables NetworkManager, Bluetooth, greetd, Early OOM, and a fallback tty2
-  console; `fwupd-refresh.timer` is enabled on Arch, while Artix uses manual
-  `fwupdmgr` runs because fwupd there is D-Bus-activated;
-- enables `systemd-timesyncd` on Arch and `chrony` under runit on Artix; both
-  live and installed systems sync time. `upower` is not explicitly listed or
-  enabled; Waybar pulls it in as a dependency, but the battery helpers read
-  sysfs directly;
-- adds the `microcode` initramfs hook for `intel-ucode`/`amd-ucode`;
-- drops `resolve` from `nsswitch.conf` (systemd-resolved is not installed) and
-  hardens the vfat ESP with `fmask=0077,dmask=0077`;
-- writes zram swap (half of RAM, capped at 4 GiB, zstd) plus
-  `vm.swappiness=100`/`vm.page-cluster=0`, and hardware-neutral TLP defaults;
-- mounts the root filesystem `noatime`, boots with `zswap.enabled=0` (no double
-  compression next to zram), and enables weekly TRIM — `fstrim.timer` on Arch,
-  the `axyl-tune` runit service on Artix;
-- boots the installed system with a 2 s GRUB menu;
-- regenerates the user's theme files for the real home directory;
-- installs and configures GRUB for the detected firmware;
-- writes a greeter-based `/etc/greetd/config.toml` (no live autologin).
+- refuses non-block devices, non-whole disks, disks under 8 GiB, disks with
+  mounted partitions, and the disk hosting the running system;
+- allows USB targets by default (there is no other way to install to one) but
+  still refuses the live SD card;
+- writes MBR + 512 MiB FAT32 boot + ext4 root, pacstraps
+  `/usr/local/share/axyl/packages.target`, copies the Axyl configuration and
+  the stock boot files, creates the user, and installs no bootloader — the Pi
+  firmware boots `config.txt`/`Image` directly;
+- leaves the running SD card untouched, so the Pi still boots from it until
+  you change the boot order.
 
-Artix's package manifest uses Artix `system/world/galaxy`; only
-`mkinitcpio-archiso` and `arch-install-scripts` come from Arch `[extra]` during
-the live build.
-
----
+**Pi 4 USB boot** needs the EEPROM boot order changed once (`raspi-config`,
+Raspberry Pi Imager's bootloader image, or `rpi-eeprom-config`). The installer
+cannot do this. **Pi 5 NVMe** works through the PCIe connector with
+`dtparam=pciex1`, which the shipped `config.txt` already enables.
 
 ## Desktop
 
-- **Compositor/session**: Hyprland (Lua config), Wayland with XWayland fallback
-- **Bar**: Waybar (the `A` on the left opens and closes the launcher)
-- **Notifications**: Mako
-- **Launcher**: Rofi
-- **Terminal**: Foot (Kitty stays installed as a fallback)
-- **Browser**: Brave (`brave-wayland` Ozone wrapper)
-- **File manager**: Dolphin (KDE/KIO, Kvantum + qt6ct theming)
-- **Editor**: Neovim with a vendored `lazy.nvim` plugin tree and offline
-  Treesitter parsers
-- **Shell**: zsh + Starship, autosuggestions, syntax highlighting
-- **Audio**: PipeWire/WirePlumber, `wpctl`, pavucontrol
-- **Bluetooth**: bluez + a small default-sink helper
-- **Batteries**: `waybar-battery` renders one Waybar pill per pack (BAT0/BAT1)
-  and hides packs that are absent; `battery-guard` sends low-charge and
-  charge-limit notifications from sysfs
-- **Services menu**: Rofi toggles Bluetooth, Early OOM, Wi-Fi adapters, and
-  installed services; uses `systemctl` on Arch and `sv` on Artix. It also offers a
-  "Network wait-online" boot toggle and a "Hyprland effects" switch that turns
-  blur, shadows, and animations off at runtime.
-- **Wi-Fi menu**: `Super + Shift + N` opens a Rofi list of visible networks from
-  `nmcli`, with a password prompt, disconnect, and rescan.
-- **Theme engine**: `~/.config/theme/render.py` renders Hyprland, Waybar,
-  Mako/Rofi, Foot/Kitty, Starship, Neovim, Cava, KDE, Qt6ct, and GTK. Colours
-  and layout both come from `~/.config/theme/palette.json`; the four shipped
-  designs live in `~/.config/theme/designs.json`.
+| Role | Component | Notes |
+|---|---|---|
+| Compositor | Hyprland (Lua config) | Wayland + XWayland fallback |
+| Bar | Waybar | generated `config` + `style.css` |
+| Notifications | Mako | generated config |
+| Launcher / menus | Rofi | `drun`, window switcher, power, services, keybinds, Wi-Fi |
+| Terminal | Foot | Kitty installed as a fallback |
+| Browser | Chromium (`chromium-wayland`) | Brave is x86_64-only upstream |
+| File manager | Dolphin (KDE/KIO) | Kvantum + qt6ct + `kdeglobals` |
+| Editor | Neovim | vendored `lazy.nvim` tree, no network at startup |
+| Shell | zsh + Starship | autosuggestions, syntax highlighting, completion |
+| Audio | PipeWire / WirePlumber | `wpctl`, `pactl`, pavucontrol |
+| Lock / idle | hyprlock + hypridle | autolock disabled; DPMS off after 330 s |
+| Clipboard | cliphist + wl-clipboard | `wl-paste --watch cliphist store` |
+| Screenshots | grim + slurp + jq | `~/.local/bin/screenshot` |
+| Wallpaper | none | solid `misc.background_color` |
 
-### Designs
+### Keybindings
 
-Four complete looks ship in the image. Each one sets the palette **and** the
-layout — bar style and position, rounding, gaps, borders, blur and shadows —
-so switching changes the whole feel of the desktop, not just the colours.
-
-| Design | Bar | Rounding | Blur | Matches |
-|---|---|---|---|---|
-| `ember` | floating islands, top | 12 px | on | opencode (default) |
-| `glacier` | flat full-width, top | 4 px | off | nord |
-| `amber` | chunky slab, top | 8 px | off | gruvbox |
-| `violet` | glass dock, bottom | 14 px | on | synthwave84 |
-
-```bash
-~/.config/theme/themes.py list             # designs first, then opencode themes
-~/.config/theme/themes.py set glacier      # palette + layout
-~/.config/theme/themes.py set tokyonight   # colours only, layout kept
-~/.config/theme/themes.py pick             # rofi picker (SUPER + SHIFT + T)
-```
-
-In the picker, moving the highlight recolours the desktop so you can see a
-theme before committing; `Enter` applies it, `Esc` puts the previous palette
-back.
-
-Designs also pick the opencode TUI theme shown in the table. `glacier` and
-`amber` turn blur off, which is the cheapest option on low-end GPUs;
-`violet` moves the bar to the bottom and is the heaviest.
-- **Lock/idle**: hyprlock + hypridle
-- **Screenshots**: `~/.local/bin/screenshot` (grim + slurp, saves to
-  `~/Pictures/Screenshots` and copies to the clipboard)
-- **Clipboard**: cliphist + wl-clipboard
-
-### Performance defaults
-
-The image targets low-spec hardware: zram instead of disk swap, TLP power
-management, Early OOM, the `schedutil` governor, `noatime`, periodic TRIM,
-per-design Hyprland blur (off in `glacier` and `amber`), and Waybar polling no
-faster than 5 s. Live menus boot
-automatically after 3 s (Arch) or 5 s (Artix), and installed systems use a 2 s
-GRUB menu. `~/.local/bin/hypr-effects performance` (or the Services menu) turns
-blur, shadows, and animations off for the current session; `hyprctl reload`
-restores the configured look.
-
-### Gaming, firmware, and microphones
-
-`axyl-game` wraps a game with GameMode and MangoHud in the current Hyprland
-session. MangoHud is applied through the `mangohud` wrapper, so OpenGL titles
-get the overlay too (`MANGOHUD=1` alone only covers Vulkan):
-
-```bash
-axyl-game /path/to/game
-axyl-game --gamescope /path/to/game    # nested 1920x1080@60 gamescope window
-axyl-game --no-mangohud /path/to/game
-```
-
-`AXYL_GAME_WIDTH`, `AXYL_GAME_HEIGHT`, and `AXYL_GAME_REFRESH` change the
-gamescope output size. MangoHud uses `~/.config/MangoHud/MangoHud.conf`; press
-`Shift+F12` to toggle it. This is a per-game wrapper only: log in normally to
-Hyprland and launch games through it, rather than booting a separate Gamescope
-session.
-
-Firmware updates are manual with `sudo fwupdmgr get-updates` and
-`sudo fwupdmgr update`. Arch enables `fwupd-refresh.timer`; on Artix fwupd is
-D-Bus-activated with no runit service, so run `fwupdmgr refresh` yourself.
-Flatpak is installed for sandboxed applications (`flatpak remote-add --if-not-exists
-flathub https://flathub.org/repo/flathub.flatpakrepo`).
-
-PipeWire's echo canceller loads from
-`~/.config/pipewire/pipewire.conf.d/99-axyl-echo-cancel.conf`. Pick
-**Axyl Echo-Cancelled Microphone** in the app's input device list for speaker
-echo suppression; when no speakers are active it falls back to the normal
-microphone.
-
-The image intentionally ships no 32-bit/multilib gaming stack. Steam and
-other 32-bit titles need the `multilib` repository enabled and a
-`[multilib]`-aware package list, which this ISO does not configure.
-
-### Main keybindings
-
-All bindings use **Super**.
+All binds use **Super**.
 
 | Binding | Action |
 |---|---|
-| `Super + Return` | Terminal |
-| `Super + D` | App launcher |
-| `Super + W` | Brave |
-| `Super + E` | Dolphin |
-| `Super + Shift + Q` | Power menu |
-| `Super + Shift + M` | Services menu (Bluetooth, Wi-Fi, Docker, VPN, effects) |
-| `Super + Shift + N` | Wi-Fi menu (scan and join networks) |
-| `Super + Shift + R` | Reload Hyprland |
-| `Super + /` | Keybind cheat sheet |
-| `Super + Shift + T` | Theme picker |
-| `Super + X` | Clipboard history |
-| `Super + 1..9` | Workspaces |
-| `Super + Shift + 1..9` | Move window to workspace |
-| `Super + R` | Enter resize mode |
-| `Print` | Region screenshot |
+| `SUPER + Return` | Foot terminal |
+| `SUPER + D` | Rofi app launcher |
+| `SUPER + A` | Rofi window switcher |
+| `SUPER + W` | Chromium |
+| `SUPER + E` | Dolphin |
+| `SUPER + Q` | Close window |
+| `SUPER + L` | Lock (hyprlock) |
+| `SUPER + SHIFT + Q` | Power menu |
+| `SUPER + SHIFT + M` | Services menu |
+| `SUPER + SHIFT + N` | Wi-Fi menu |
+| `SUPER + SHIFT + E` | Exit Hyprland |
+| `SUPER + SHIFT + R` | Reload Hyprland config |
+| `SUPER + SHIFT + B` | Reload Waybar |
+| `SUPER + SHIFT + D` | Displays off (DPMS) |
+| `SUPER + SHIFT + T` | Theme picker |
+| `SUPER + /` | Keybind cheat sheet |
+| `SUPER + X` | Clipboard history |
+| `SUPER + C` | Colour picker (hyprpicker) |
+| `Print` | Screenshot region |
+| `SHIFT + Print` | Screenshot window |
+| `SUPER + Print` | Screenshot output |
+| `SUPER + {left,right,up,down}` | Focus direction |
+| `SUPER + SHIFT + {left,right,up,down}` | Swap window in direction |
+| `SUPER + CTRL + {left,right,up,down}` | Resize window (20 px steps) |
+| `SUPER + {1..9,0}` | Focus workspace 1–10 |
+| `SUPER + SHIFT + {1..9,0}` | Move window to workspace |
+| `SUPER + V` | Toggle floating |
+| `SUPER + F` | Toggle fullscreen |
+| `SUPER + SHIFT + F` | Toggle maximize |
+| `SUPER + SHIFT + P` | Pin window |
+| `SUPER + TAB` | Next window in group |
+| `SUPER + S` | Toggle scratchpad |
+| `SUPER + R` | Enter resize submap |
+| `SUPER + mouse drag` | Move window |
+| `SUPER + right drag` | Resize window |
+| `ALT + Tab` | Cycle windows |
+| `XF86Audio*` | `wpctl` volume/mute, `playerctl` media |
+| `XF86MonBrightness*` | `brightnessctl` 10 % steps |
 
-`Super + Shift + Q` uses `hyprlock`, `loginctl` power actions, and the Rofi power
-menu installed in `~/.config/rofi/powermenu.sh`. `loginctl` works with both
-systemd and elogind, so the same menu runs on Arch and Artix.
+The volume, brightness and media binds use `locked = true`, so they keep
+working on the lock screen.
+
+### Theme
+
+`~/.config/theme/palette.json` is the single source of truth for colours and
+layout. `render.py` regenerates every themed file; `themes.py` switches between
+the four Axyl designs and the vendored opencode themes:
+
+```bash
+~/.config/theme/render.py            # regenerate
+~/.config/theme/render.py --reload   # regenerate + reload running apps
+~/.config/theme/themes.py set glacier
+~/.config/theme/themes.py pick       # rofi picker (Super + Shift + T)
+```
+
+The Pi session sets `AXYL_PERF=1`, so `conf/appearance.lua` starts with
+shadow, blur and animations off. `hypr-effects full` turns them on for the
+current session; `hypr-effects performance` turns them off again.
 
 ---
 
-## Live session
+## Building
 
-| Account | Password |
-|---|---|
-| `axyl` | `axyl` |
-| `root` | `toor` |
+The image is assembled natively on **aarch64**: a full desktop pacstrap cannot
+be cross-installed from x86_64 without qemu-user, which is far too slow.
 
-`axyl` has passwordless sudo **in the live session only**. The installed system
-does not keep that rule. Live autologin is implemented with greetd
-`initial_session`; the installer writes a greeter-only config for the target.
+```bash
+./setup.sh            # docker (+ optional QEMU/mtools for ./test.sh)
+./build.sh            # -> axyl-out/pi/axyl-pi-<date>-aarch64.img.xz
+AXYL_VERSION=1.2.3 ./build.sh
+AXYL_NO_CACHE=1 ./build.sh   # re-download the ALARM root filesystem
+```
 
-The live timezone is `Asia/Manila`, hostname is `axyl`. The live desktop also
-syncs time automatically (`systemd-timesyncd` on Arch, `chrony` on Artix).
+`build.sh` builds `docker/Dockerfile.pi` (the upstream Arch Linux ARM tarball
+as a build root), then runs `tools/build-pi-image.sh` inside it with loop
+devices. The script creates an 8 GiB sparse image, partitions it, pacstraps
+`pi/packages`, copies `skel/` and the `pi/rootfs/` overlay, runs
+`pi/customize_rootfs.sh` in the chroot, writes `config.txt`/`cmdline.txt` with
+the real root `PARTUUID`, verifies the firmware files are present, and
+compresses the result with `xz`.
+
+Outputs: `axyl-pi-<version>-aarch64.img.xz`, its `.sha256`, and
+`axyl-pi-manifest.txt`.
+
+### Testing
+
+```bash
+./test.sh --graphical    # newest image, virtio-gpu + GTK window
+./test.sh                # serial console
+./test.sh --dry-run      # print the QEMU command
+```
+
+`test.sh` boots the image's kernel and initramfs under `qemu-system-aarch64 -M
+virt` with the raw image as a virtio disk. QEMU does not emulate the VideoCore
+firmware, so `config.txt`, `start4.elf` and the real boot path are bypassed;
+this catches kernel, initramfs, root-mount and desktop problems, not firmware
+or GPU ones. Real hardware testing is still required before a release.
+
+### Repository layout
+
+```
+pi/
+  pacman.conf          ALARM repositories (core, extra, alarm)
+  mirrorlist           ALARM mirrors for the image and installed systems
+  packages             package set pacstrapped into the image
+  packages.target      package set axyl-install pacstraps onto a new disk
+  boot/config.txt      firmware configuration (vc4 KMS, PCIe on Pi 5)
+  boot/cmdline.txt     root=PARTUUID template
+  customize_rootfs.sh  chroot hook: locale, user, services, initramfs
+  rootfs/              overlay copied into the image root
+    etc/               os-release, greetd autologin, mkinitcpio, zram, systemd units
+    usr/local/bin/     axyl-install, axyl-setup, axyl-seed, axyl-growroot,
+                       start-hyprland-session, chromium-wayland, axyl-game
+skel/                  shared desktop configuration, synced from master
+docker/Dockerfile.pi   aarch64 builder root filesystem
+tools/build-pi-image.sh  image assembly (runs inside the builder)
+tools/sync-skel.sh     pull skel/ from origin/master
+tools/reassemble-image.sh  join and verify split release assets
+build.sh flash.sh test.sh setup.sh
+.github/workflows/build-pi.yml
+```
+
+### Branch model
+
+`pi` is created from `master` and never merges back. `skel/` is the one shared
+tree and is **owned by master** — the Pi branch never edits it:
+
+```bash
+./tools/sync-skel.sh            # copy skel/ from origin/master
+./tools/sync-skel.sh --force    # discard local skel edits first
+```
+
+Platform differences come from environment hooks that already exist on master:
+`start-hyprland-session` sets `AXYL_BROWSER=chromium-wayland` (read by
+`conf/variables.lua`) and `AXYL_PERF=1` (read by `conf/appearance.lua`).
+
+### CI
+
+`.github/workflows/build-pi.yml` builds on `ubuntu-24.04-arm`, verifies the
+image structure (MBR, firmware files, `os-release`, installed binaries,
+greetd autologin), splits it into 1900 MiB parts, and publishes a GitHub
+release for tags matching `pi-v*`. Hosted runners have no `/dev/kvm` and no Pi
+firmware emulation, so CI cannot boot the desktop.
 
 ---
 
-## Repository layout
+## Known limitations
 
-```
-archiso/        Arch profile: packages, profiledef, airootfs
-artixiso/       Artix overlay/profile
-skel/           shared /etc/skel (desktop, shell, nvim, theme)
-docker/         builder Dockerfiles (arch, artix, brave)
-docs/           README screenshots (captured from the ISO in QEMU)
-.github/        CI workflow (builds both ISOs, releases on v* tags)
-tools/          QEMU helper and ISO reassembly
-build.sh        per-variant ISO build, checksums, manifest
-flash.sh        USB-only flasher with checksum verification
-```
+- **Pi 5 is experimental.** The image ships the Pi 5 firmware files when
+  `raspberrypi-bootloader` provides them; the build warns if they are missing.
+- **No MangoHud** on aarch64: `axyl-game` detects the missing binary and skips
+  it. GameMode and gamescope are installed.
+- **Chromium, not Brave**: `brave-bin` is x86_64-only. The `brave` shell alias
+  from the shared dotfiles does nothing here.
+- **No emoji picker**: `rofi-emoji` is not packaged for ALARM; `Super + Shift +
+  X` exits with an error from Rofi.
+- **No hardware video decode in Chromium** beyond what V3D/V4L2 offers; expect
+  software decoding for high-bitrate 4K.
+- **No RTC**: the clock is set from the network by `systemd-timesyncd`.
+- **USB boot on Pi 4** requires a one-time EEPROM boot-order change.
+- The desktop runs on the `vc4-kms-v3d` driver with 256 MiB CMA. Raising
+  `cma-256` in `config.txt` helps 4K displays on 8 GB boards.
 
-`skel/` is injected into `/etc/skel` at build time. Personal host data
-(`~/.ssh`, browser profiles, histories, caches, secrets, host-specific testing
-repos) is intentionally not copied.
+## Credentials
+
+| Account | Password | Notes |
+|---|---|---|
+| `axyl` | `axyl` | Desktop user, passwordless sudo on the image |
+| `root` | locked | `sudo -i` |
+
+`axyl-setup` (installed systems) re-applies the greeter-only greetd config,
+enables services, and re-renders the theme. The installer does **not** keep
+passwordless sudo on the target.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Rainbow screen / no HDMI output | Firmware did not find `config.txt` or `Image` | Check the FAT partition; the build verifies both files |
+| Kernel panic `VFS: Unable to mount root fs` | Root `PARTUUID` mismatch or missing storage module | Re-flash; the initramfs includes `sdhci`, `nvme`, `xhci_pci`, `usb_storage` |
+| Desktop starts but the card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then `sudo touch /var/lib/axyl/grown` |
+| Wi-Fi menu lists nothing | NetworkManager not running or the interface is rfkill-blocked | `sudo systemctl status NetworkManager`, `rfkill list` |
+| No sound | Wrong PipeWire sink | `wpctl status`, `pavucontrol`; Pi 5 has no analog jack |
+| Blur and animations are off | `AXYL_PERF=1` in the session | `hypr-effects full` |
+| Edits to `~/.config/hypr/*.conf` do nothing | Hyprland loads `hyprland.lua` | Edit `conf/*.lua` |
+| Theme changes revert after re-login | Most configs are generated | Change `theme/palette.json`, run `render.py` |
+| Pi 4 will not boot from the USB SSD | EEPROM boot order still SD-first | Update the bootloader EEPROM |
+| Pi 5 does not see the NVMe drive | PCIe disabled or unsupported HAT | `dtparam=pciex1` in `config.txt`, check `lspci` |
