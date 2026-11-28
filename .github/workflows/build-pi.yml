@@ -126,7 +126,7 @@ jobs:
           # The firmware partition must carry the whole stock boot chain.
           for f in config.txt cmdline.txt Image initramfs-linux.img \
                    start4.elf fixup4.dat overlays/vc4-kms-v3d.dtbo; do
-            mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" "::/$f" /dev/null \
+            mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" "::/$f" - >/dev/null \
               || { echo "missing /$f on the boot partition"; exit 1; }
           done
           mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" ::/config.txt - \
