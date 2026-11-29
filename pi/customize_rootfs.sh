@@ -23,7 +23,14 @@ cat > /etc/hosts <<'EOF'
 EOF
 
 # ── Branding ─────────────────────────────────────────────────────────────────
-install -Dm644 /etc/os-release /usr/lib/os-release
+# Arch ships /etc/os-release as a symlink to /usr/lib/os-release, so the overlay
+# copy may already have written the branding into the real file; installing over
+# it would then fail with "same file".
+if [[ ! /etc/os-release -ef /usr/lib/os-release ]]; then
+    install -Dm644 /etc/os-release /usr/lib/os-release
+fi
+grep -qx 'IMAGE_ID=axyl-pi' /usr/lib/os-release \
+    || { echo "os-release branding missing" >&2; exit 1; }
 
 # ── Services ─────────────────────────────────────────────────────────────────
 systemctl enable NetworkManager.service greetd.service getty@tty2.service \

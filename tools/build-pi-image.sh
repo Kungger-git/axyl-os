@@ -62,6 +62,9 @@ mkdir -p "$ROOT"
 cleanup() {
     set +e
     umount -R "$ROOT" 2>/dev/null
+    # A leftover chroot bind mount (/proc, /sys, /dev) keeps the root busy and
+    # would otherwise abort the removal of $WORK.
+    mountpoint -q "$ROOT" && umount -Rl "$ROOT" 2>/dev/null
     [[ -n "$LOOP" ]] && losetup -d "$LOOP" 2>/dev/null
     rm -rf "$WORK" "$RAW"
 }
