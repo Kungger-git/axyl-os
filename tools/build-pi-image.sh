@@ -78,12 +78,19 @@ parted -s "$RAW" set 1 boot on
 parted -s "$RAW" unit MiB mkpart primary ext4 513 100%
 
 LOOP="$(losetup -Pf --show "$RAW")"
-for _ in {1..25}; do
-    [[ -b "${LOOP}p1" && -b "${LOOP}p2" ]] && break
-    sleep 0.2
+
+# Docker mounts a private tmpfs over /dev, so devtmpfs never publishes the
+# partition nodes even though the kernel did scan them. Create them by hand
+# from the major:minor the kernel assigned.
+for part in 1 2; do
+    sysdev="/sys/class/block/$(basename "$LOOP")/$(basename "$LOOP")p$part/dev"
+    for _ in {1..25}; do [[ -r "$sysdev" ]] && break; sleep 0.2; done
+    [[ -r "$sysdev" ]] || die "Kernel did not scan partition $part of $LOOP"
+    if [[ ! -e "${LOOP}p$part" ]]; then
+        majmin="$(cat "$sysdev")"
+        mknod "${LOOP}p$part" b "${majmin%:*}" "${majmin#*:}"
+    fi
 done
-[[ -b "${LOOP}p1" && -b "${LOOP}p2" ]] \
-    || die "Loop partitions did not appear for $LOOP (no devtmpfs in the container?)"
 mkfs.fat -F32 -n AXYLBOOT "${LOOP}p1"
 mkfs.ext4 -F -L AXYLROOT "${LOOP}p2"
 
