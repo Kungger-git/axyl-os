@@ -32,7 +32,23 @@ pacman-key --init >/dev/null 2>&1
 pacman-key --populate archlinuxarm >/dev/null 2>&1
 install -Dm644 "$SRC/pi/pacman.conf" /etc/pacman.conf
 install -Dm644 "$SRC/pi/mirrorlist" /etc/pacman.d/mirrorlist
-pacman -Syy --noconfirm >/dev/null
+pacman -Sy --noconfirm >/dev/null
+
+# Refresh the keyring before anything else: a packager key rotation after the
+# tarball was cut would otherwise abort the upgrade with an unknown-key error.
+pacman -S --noconfirm --needed archlinuxarm-keyring >/dev/null
+pacman-key --populate archlinuxarm >/dev/null 2>&1
+
+# The -latest tarball is a rolling snapshot that lags the repositories. A full
+# upgrade is what reconciles renamed packages -- on 2026-11-10 ALARM split
+# openssl into openssl (4.x) and openssl-3 (3.5 LTS), and pacman only honours
+# `replaces` during an upgrade, so a plain -S dies with "exists in filesystem".
+# The kernel and firmware are ignored: the builder never boots them, and their
+# mkinitcpio hooks are the only fragile part of an upgrade inside a container.
+pacman -Su --noconfirm --ignore linux-aarch64,linux-firmware \
+    --overwrite '/usr/lib/libcrypto.so.3' \
+    --overwrite '/usr/lib/libssl.so.3' >/dev/null
+
 pacman -S --noconfirm --needed \
     arch-install-scripts dosfstools e2fsprogs parted gptfdisk cloud-utils xz \
     util-linux >/dev/null

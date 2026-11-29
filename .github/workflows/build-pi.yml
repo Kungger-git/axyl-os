@@ -109,7 +109,7 @@ jobs:
           ( cd "$dir" && sha256sum -c "$image.sha256" )
 
           sudo apt-get update -qq
-          sudo apt-get install -y -qq mtools
+          sudo apt-get install -y -qq mtools fdisk xz-utils
 
           xz -dc "$dir/$image" > /tmp/axyl.img
 
@@ -147,8 +147,8 @@ jobs:
           grep -q '^\[initial_session\]' "$root/etc/greetd/config.toml"
           [[ -f "$root/home/axyl/.config/hypr/hyprland.lua" ]]
           [[ -f "$root/home/axyl/.config/theme/palette.json" ]]
-          [[ -f "$root/boot/Image" ]]
-          [[ -f "$root/boot/initramfs-linux.img" ]]
+          # /boot is the FAT partition, not part of the root filesystem, so the
+          # kernel and initramfs are checked through mcopy above.
           sudo umount /mnt/axyl-root
           trap - EXIT
 
