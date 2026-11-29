@@ -71,11 +71,19 @@ info "Creating a $SIZE sparse image"
 truncate -s "$SIZE" "$RAW"
 
 parted -s "$RAW" mklabel msdos
+# `unit` is per-invocation in parted: without it here, "513" means 513 MB
+# (decimal), which lands inside partition 1 and aborts the mkpart.
 parted -s "$RAW" unit MiB mkpart primary fat32 1 513
 parted -s "$RAW" set 1 boot on
-parted -s "$RAW" mkpart primary ext4 513 100%
+parted -s "$RAW" unit MiB mkpart primary ext4 513 100%
 
 LOOP="$(losetup -Pf --show "$RAW")"
+for _ in {1..25}; do
+    [[ -b "${LOOP}p1" && -b "${LOOP}p2" ]] && break
+    sleep 0.2
+done
+[[ -b "${LOOP}p1" && -b "${LOOP}p2" ]] \
+    || die "Loop partitions did not appear for $LOOP (no devtmpfs in the container?)"
 mkfs.fat -F32 -n AXYLBOOT "${LOOP}p1"
 mkfs.ext4 -F -L AXYLROOT "${LOOP}p2"
 
