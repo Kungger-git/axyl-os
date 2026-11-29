@@ -60,9 +60,9 @@ LOOP=""
 mkdir -p "$ROOT"
 
 cleanup() {
-    mountpoint -q "$ROOT/boot" 2>/dev/null && umount "$ROOT/boot" 2>/dev/null || true
-    mountpoint -q "$ROOT" 2>/dev/null && umount "$ROOT" 2>/dev/null || true
-    [[ -n "$LOOP" ]] && losetup -d "$LOOP" 2>/dev/null || true
+    set +e
+    umount -R "$ROOT" 2>/dev/null
+    [[ -n "$LOOP" ]] && losetup -d "$LOOP" 2>/dev/null
     rm -rf "$WORK" "$RAW"
 }
 trap cleanup EXIT
@@ -92,7 +92,9 @@ for part in 1 2; do
     fi
 done
 mkfs.fat -F32 -n AXYLBOOT "${LOOP}p1"
-mkfs.ext4 -F -L AXYLROOT "${LOOP}p2"
+# No reserved blocks: the root is a fixed 7.5 GiB that grows to the card on
+# first boot, so the 5% root reserve is 384 MiB of unusable space in the image.
+mkfs.ext4 -F -m 0 -L AXYLROOT "${LOOP}p2"
 
 mount "${LOOP}p2" "$ROOT"
 mkdir -p "$ROOT/boot"
@@ -105,8 +107,19 @@ install -Dm644 "$SRC/pi/mirrorlist" "$ROOT/etc/pacman.d/mirrorlist"
 
 mapfile -t PKGS < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$SRC/pi/packages")
 (( ${#PKGS[@]} > 0 )) || die "pi/packages is empty"
+
+# pacstrap downloads into the target's own cache, and pacman's free-space check
+# counts those ~1.2 GiB of package files against the 7.5 GiB root before it
+# unpacks anything. Bind the builder's cache over it so the downloads stay on
+# the host filesystem and the check sees the real install size.
+HOST_CACHE=/var/cache/pacman/pkg
+mkdir -p "$HOST_CACHE" "$ROOT/var/cache/pacman/pkg"
+mount --bind "$HOST_CACHE" "$ROOT/var/cache/pacman/pkg"
+
 info "Installing ${#PKGS[@]} packages (this takes a while)"
 pacstrap -C "$SRC/pi/pacman.conf" -K "$ROOT" "${PKGS[@]}"
+
+umount "$ROOT/var/cache/pacman/pkg"
 
 # pacman ships its own pacman.conf/mirrorlist; keep the Axyl ones.
 install -Dm644 "$SRC/pi/pacman.conf" "$ROOT/etc/pacman.conf"
