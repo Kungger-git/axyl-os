@@ -4,6 +4,7 @@ linux-aarch64
 linux-firmware
 raspberrypi-bootloader
 mkinitcpio
+zstd
 archlinuxarm-keyring
 sudo
 dbus
