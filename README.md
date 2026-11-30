@@ -240,9 +240,10 @@ AXYL_NO_CACHE=1 ./build.sh   # re-download the ALARM root filesystem
 as a build root), then runs `tools/build-pi-image.sh` inside it with loop
 devices. The script creates an 8 GiB sparse image, partitions it, pacstraps
 `pi/packages`, copies `skel/` and the `pi/rootfs/` overlay, runs
-`pi/customize_rootfs.sh` in the chroot, writes `config.txt`/`cmdline.txt` with
-the real root `PARTUUID`, verifies the firmware files are present, and
-compresses the result with `xz`.
+`pi/customize_rootfs.sh` in the chroot, publishes the Broadcom DTBs at the
+boot-partition root (where the firmware looks for them), writes
+`config.txt`/`cmdline.txt` with the real root `PARTUUID`, verifies the firmware
+files are present, and compresses the result with `xz`.
 
 Outputs: `axyl-pi-<version>-aarch64.img.xz`, its `.sha256`, and
 `axyl-pi-manifest.txt`.
@@ -342,6 +343,8 @@ passwordless sudo on the target.
 | Symptom | Cause | Fix |
 |---|---|---|
 | Rainbow screen / no HDMI output | Firmware did not find `config.txt` or `Image` | Check the FAT partition; the build verifies both files |
+| Firmware boots but there is no kernel output | Board DTB missing from the boot-partition root | `ls /boot/bcm271*-*.dtb`; the build copies them from `/boot/dtbs/broadcom` |
+| No DRM device / Hyprland falls back to pixman | `vc4-kms-v3d.dtbo` missing | Install `raspberrypi-overlays`; `ls /boot/overlays/vc4-kms-v3d.dtbo` |
 | Kernel panic `VFS: Unable to mount root fs` | Root `PARTUUID` mismatch or missing storage module | Re-flash; the initramfs includes `sdhci`, `nvme`, `xhci_pci`, `usb_storage` |
 | Desktop starts but the card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then `sudo touch /var/lib/axyl/grown` |
 | Wi-Fi menu lists nothing | NetworkManager not running or the interface is rfkill-blocked | `sudo systemctl status NetworkManager`, `rfkill list` |

@@ -141,6 +141,12 @@ info "Configuring the image (locale, user, services, initramfs)"
 arch-chroot "$ROOT" /root/customize_rootfs.sh
 rm -f "$ROOT/root/customize_rootfs.sh"
 
+# linux-aarch64 installs every vendor's device trees under /boot/dtbs, but the
+# Pi firmware only looks for the board DTB at the root of the boot partition.
+compgen -G "$ROOT/boot/dtbs/broadcom/*.dtb" >/dev/null \
+    || die "Missing Broadcom device trees in /boot/dtbs/broadcom"
+cp -f "$ROOT"/boot/dtbs/broadcom/*.dtb "$ROOT/boot/"
+
 PARTUUID="$(blkid -s PARTUUID -o value "${LOOP}p2")"
 [[ -n "$PARTUUID" ]] || die "Could not read the root PARTUUID"
 install -Dm644 "$SRC/pi/boot/config.txt" "$ROOT/boot/config.txt"
@@ -149,11 +155,12 @@ chmod 0644 "$ROOT/boot/cmdline.txt"
 ok "Boot configuration written (PARTUUID $PARTUUID)"
 
 # Fail the build here rather than shipping an unbootable card.
-for f in Image initramfs-linux.img config.txt cmdline.txt start4.elf fixup4.dat; do
+for f in Image initramfs-linux.img config.txt cmdline.txt start4.elf fixup4.dat \
+         bcm2711-rpi-4-b.dtb; do
     [[ -e "$ROOT/boot/$f" ]] || die "Missing /boot/$f in the built image"
 done
 [[ -e "$ROOT/boot/overlays/vc4-kms-v3d.dtbo" ]] \
-    || die "Missing the vc4-kms-v3d overlay (raspberrypi-bootloader)"
+    || die "Missing the vc4-kms-v3d overlay (raspberrypi-overlays)"
 if [[ -e "$ROOT/boot/start5.elf" && -e "$ROOT/boot/fixup5.dat" ]]; then
     ok "Pi 5 firmware present"
 else

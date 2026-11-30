@@ -156,8 +156,16 @@ and removes the temporary work directory and raw image.
 - `config.txt` is shipped from `pi/boot/config.txt`; `cmdline.txt` is
   `root=PARTUUID=<p2 uuid> rootfstype=ext4 rootwait rw quiet zswap.enabled=0
   console=tty1`.
-- `raspberrypi-bootloader` owns `/boot` and replaces `Image` and the firmware
-  in place on upgrade, so there is no `kernel8.img` copy to maintain.
+- The boot chain is split across packages: `raspberrypi-bootloader` provides
+  `bootcode.bin`/`start*.elf`/`fixup*.dat`, `raspberrypi-overlays` provides
+  `overlays/*.dtbo` (including `vc4-kms-v3d.dtbo`), and `linux-aarch64`
+  provides `Image`, the initramfs and every board's DTB under
+  `/boot/dtbs/<vendor>/`. `firmware-raspberrypi` supplies the Pi-specific
+  `brcmfmac` Wi-Fi/Bluetooth firmware in `/usr/lib/firmware/updates/brcm/`.
+- The firmware only reads the board DTB from the root of the boot partition,
+  so `tools/build-pi-image.sh` and `axyl-install` copy
+  `/boot/dtbs/broadcom/*.dtb` to `/boot/`. A kernel upgrade refreshes
+  `/boot/dtbs` but not those copies; they stay valid across upgrades.
 - The root filesystem is 8 GiB in the image and grows to the card's size on
   first boot (`axyl-growroot`).
 
@@ -378,7 +386,8 @@ intentional differences are `cloud-utils` (image-only: `growpart`) and the
 build-only tooling.
 
 Key groups: base + `linux-aarch64` + `linux-firmware` +
-`raspberrypi-bootloader` + `archlinuxarm-keyring` + `mkinitcpio`;
+`raspberrypi-bootloader raspberrypi-overlays firmware-raspberrypi` +
+`archlinuxarm-keyring` + `mkinitcpio`;
 install/boot `arch-install-scripts dosfstools e2fsprogs exfatprogs ntfs-3g
 parted gptfdisk` (+ `cloud-utils`); graphics `mesa vulkan-broadcom
 vulkan-icd-loader`; desktop `hyprland greetd xorg-xwayland waybar mako
@@ -492,6 +501,8 @@ Run mentally after every edit session:
 |---|---|---|
 | Rainbow screen, no HDMI | Firmware cannot find `config.txt`/`Image` | Check partition 1 is FAT32 with the boot flag and contains both files |
 | Kernel panic `VFS: Unable to mount root fs` | Wrong `PARTUUID` or missing storage module | Re-flash; `sdhci`/`nvme`/`xhci_pci` must be in `MODULES` |
+| Firmware boots but no kernel output | Board DTB missing from the boot-partition root | `linux-aarch64` keeps DTBs in `/boot/dtbs/broadcom`; copy them to `/boot/` |
+| No DRM device / Hyprland uses pixman | `vc4-kms-v3d.dtbo` missing | `raspberrypi-overlays` must be installed; check `/boot/overlays/vc4-kms-v3d.dtbo` |
 | Pi 5 hangs after firmware | `start5.elf`/`fixup5.dat` missing from the bootloader package | Check the build warning; update `raspberrypi-bootloader` |
 | Pi 5 does not see NVMe | PCIe disabled | `dtparam=pciex1` in `config.txt`, verify with `lspci` |
 | Card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then touch the marker |

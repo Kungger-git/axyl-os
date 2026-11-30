@@ -372,9 +372,23 @@ write_boot_config() {
     partuuid="$(blkid -s PARTUUID -o value "$part2")"
     [[ -n "$partuuid" ]] || die "Could not read PARTUUID for $part2"
 
+    # linux-aarch64 keeps every vendor's device trees under /boot/dtbs, but the
+    # Pi firmware only reads the board DTB from the root of the boot partition.
+    local dtb
+    for dtb in /mnt/boot/dtbs/broadcom/*.dtb; do
+        [[ -e "$dtb" ]] && cp -f "$dtb" /mnt/boot/
+    done
+    [[ -e /mnt/boot/bcm2711-rpi-4-b.dtb ]] \
+        || die "Missing Broadcom device trees on the new /boot"
+
     install -Dm644 "$CONFIG_TEMPLATE" /mnt/boot/config.txt
     sed "s/@PARTUUID@/$partuuid/" "$CMDLINE_TEMPLATE" > /mnt/boot/cmdline.txt
     chmod 0644 /mnt/boot/cmdline.txt
+
+    # The vc4 KMS overlay lives in raspberrypi-overlays; without it Hyprland
+    # has no DRM device.
+    [[ -e /mnt/boot/overlays/vc4-kms-v3d.dtbo ]] \
+        || warn "Missing /boot/overlays/vc4-kms-v3d.dtbo (raspberrypi-overlays)"
 
     # raspberrypi-bootloader puts the firmware on /boot. start5.elf/fixup5.dat
     # only exist in newer packages; a missing pair breaks Pi 5 boot.

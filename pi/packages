@@ -3,6 +3,8 @@ base
 linux-aarch64
 linux-firmware
 raspberrypi-bootloader
+raspberrypi-overlays
+firmware-raspberrypi
 mkinitcpio
 zstd
 archlinuxarm-keyring
