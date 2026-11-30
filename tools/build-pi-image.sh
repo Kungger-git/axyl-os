@@ -140,6 +140,8 @@ install -Dm644 "$SRC/pi/mirrorlist" "$ROOT/etc/pacman.d/mirrorlist"
 info "Copying skel and the Pi overlay"
 cp -a "$SRC/skel/." "$ROOT/etc/skel/"
 cp -a "$SRC/pi/rootfs/." "$ROOT/"
+# cp -a preserves the checkout's uid/gid; the image must own its system files.
+chown -R root:root "$ROOT/etc" "$ROOT/usr/local"
 
 install -Dm644 "$SRC/pi/boot/config.txt" "$ROOT/usr/local/share/axyl/config.txt"
 install -Dm644 "$SRC/pi/boot/cmdline.txt" "$ROOT/usr/local/share/axyl/cmdline.txt"

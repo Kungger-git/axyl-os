@@ -50,6 +50,13 @@ for g in wheel audio video render input storage optical network; do
 done
 useradd -m -G wheel,audio,video,render,input,storage,optical,network \
     -s /bin/zsh axyl
+# useradd copies /etc/skel, but the copy has been observed to miss files (the
+# Pi build lost .config/hypr/hyprland.lua). Sync the tree explicitly so the
+# session config is never partial.
+cp -a /etc/skel/. /home/axyl/
+chown -R axyl:axyl /home/axyl
+[[ -f /home/axyl/.config/hypr/hyprland.lua ]] \
+    || { echo "skel is missing .config/hypr/hyprland.lua" >&2; exit 1; }
 printf 'axyl:axyl\n' | chpasswd
 usermod -L root >/dev/null 2>&1 || true
 

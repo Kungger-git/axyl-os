@@ -333,6 +333,11 @@ configure_system() {
     run_arch_chroot /mnt bash -c 'getent group greeter >/dev/null || groupadd -r greeter; getent passwd greeter >/dev/null || useradd -r -M -d /var/lib/greetd -s /usr/bin/nologin greeter'
     run_arch_chroot /mnt useradd -m -G wheel,audio,video,render,input,storage,optical,network \
         -s /bin/zsh "$TARGET_USER"
+    # useradd's skel copy can be partial; sync it so the session config is whole.
+    run_arch_chroot /mnt cp -a /etc/skel/. "/home/$TARGET_USER/"
+    run_arch_chroot /mnt chown -R "$TARGET_USER:$TARGET_USER" "/home/$TARGET_USER"
+    run_arch_chroot /mnt test -f "/home/$TARGET_USER/.config/hypr/hyprland.lua" \
+        || die "Installed skel is missing .config/hypr/hyprland.lua"
     printf '%s:%s\n' "$TARGET_USER" "$PASSWORD" | run_arch_chroot /mnt chpasswd
     run_arch_chroot /mnt usermod -L root >/dev/null 2>&1 || true
 

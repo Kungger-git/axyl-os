@@ -151,8 +151,12 @@ jobs:
           done
           grep -q '^\[initial_session\]' "$root/etc/greetd/config.toml" \
             || { echo "greetd autologin missing"; exit 1; }
-          [[ -f "$root/home/axyl/.config/hypr/hyprland.lua" ]] \
-            || { echo "hyprland.lua missing from the skel"; exit 1; }
+          if [[ ! -f "$root/home/axyl/.config/hypr/hyprland.lua" ]]; then
+            echo "hyprland.lua missing from the home directory"
+            ls -la "$root/etc/skel/.config/hypr" || true
+            ls -la "$root/home/axyl/.config/hypr" || true
+            exit 1
+          fi
           [[ -f "$root/home/axyl/.config/theme/palette.json" ]] \
             || { echo "palette.json missing from the skel"; exit 1; }
           # /boot is the FAT partition, not part of the root filesystem, so the
