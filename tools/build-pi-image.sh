@@ -51,13 +51,22 @@ pacman -Su --noconfirm --ignore linux-aarch64,linux-firmware \
 
 pacman -S --noconfirm --needed \
     arch-install-scripts dosfstools e2fsprogs parted gptfdisk cloud-utils xz \
-    util-linux >/dev/null
+    util-linux psmisc >/dev/null
 ok "Builder ready"
 
 WORK="$(mktemp -d /tmp/axyl-pi-build-XXXXXX)"
 ROOT="$WORK/root"
 LOOP=""
 mkdir -p "$ROOT"
+
+unmount_tree() {
+    local target="$1" _
+    for _ in {1..5}; do
+        umount "$target" 2>/dev/null && return 0
+        sleep 1
+    done
+    umount -l "$target" 2>/dev/null || true
+}
 
 cleanup() {
     set +e
@@ -168,10 +177,16 @@ else
 fi
 
 sync
-umount "$ROOT/boot"
-umount "$ROOT"
-losetup -d "$LOOP"
-LOOP=""
+# pacman-key leaves gpg-agent/dirmngr running inside the chroot. They keep the
+# root mount open, so the umount would fail after the image is already sealed.
+fuser -km "$ROOT/boot" >/dev/null 2>&1 || true
+fuser -km "$ROOT" >/dev/null 2>&1 || true
+unmount_tree "$ROOT/boot"
+unmount_tree "$ROOT"
+for _ in {1..10}; do
+    losetup -d "$LOOP" 2>/dev/null && { LOOP=""; break; }
+    sleep 1
+done
 
 info "Compressing with xz -$XZ_LEVEL"
 mkdir -p "$OUT"
