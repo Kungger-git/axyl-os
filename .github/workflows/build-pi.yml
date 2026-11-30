@@ -123,33 +123,40 @@ jobs:
             | sed -n 's/.*img2 *: *start= *\([0-9]*\).*/\1/p')"
           [[ -n "$boot_start" && -n "$root_start" ]]
 
+          echo "boot_start=$boot_start root_start=$root_start"
+          boot_fat="/tmp/axyl.img@@$((boot_start * 512))"
+
           # The firmware partition must carry the whole stock boot chain.
           for f in config.txt cmdline.txt Image initramfs-linux.img \
                    start4.elf fixup4.dat overlays/vc4-kms-v3d.dtbo \
                    bcm2711-rpi-4-b.dtb bcm2712-rpi-5-b.dtb; do
-            mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" "::/$f" - >/dev/null \
+            mtype -i "$boot_fat" "::/$f" >/dev/null \
               || { echo "missing /$f on the boot partition"; exit 1; }
           done
-          mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" ::/config.txt - \
-            | grep -q '^arm_64bit=1$'
-          mcopy -n -i "/tmp/axyl.img@@$((boot_start * 512))" ::/cmdline.txt - \
-            | grep -q 'root=PARTUUID='
+          mtype -i "$boot_fat" ::/config.txt | grep -q '^arm_64bit=1$' \
+            || { echo "config.txt lacks arm_64bit=1"; exit 1; }
+          mtype -i "$boot_fat" ::/cmdline.txt | grep -q 'root=PARTUUID=' \
+            || { echo "cmdline.txt lacks root=PARTUUID="; exit 1; }
 
           sudo mkdir -p /mnt/axyl-root
           sudo mount -o ro,loop,offset=$((root_start * 512)) /tmp/axyl.img /mnt/axyl-root
           trap 'sudo umount /mnt/axyl-root' EXIT
 
           root=/mnt/axyl-root
-          grep -q '^IMAGE_ID=axyl-pi$' "$root/etc/os-release"
-          [[ -x "$root/usr/local/bin/axyl-install" ]]
-          [[ -x "$root/usr/local/bin/start-hyprland-session" ]]
-          [[ -x "$root/usr/local/bin/chromium-wayland" ]]
-          [[ -x "$root/usr/local/bin/axyl-growroot" ]]
-          grep -q '^\[initial_session\]' "$root/etc/greetd/config.toml"
-          [[ -f "$root/home/axyl/.config/hypr/hyprland.lua" ]]
-          [[ -f "$root/home/axyl/.config/theme/palette.json" ]]
+          grep -q '^IMAGE_ID=axyl-pi$' "$root/etc/os-release" \
+            || { echo "os-release is not branded axyl-pi"; exit 1; }
+          for b in axyl-install start-hyprland-session chromium-wayland axyl-growroot; do
+            [[ -x "$root/usr/local/bin/$b" ]] \
+              || { echo "missing executable /usr/local/bin/$b"; exit 1; }
+          done
+          grep -q '^\[initial_session\]' "$root/etc/greetd/config.toml" \
+            || { echo "greetd autologin missing"; exit 1; }
+          [[ -f "$root/home/axyl/.config/hypr/hyprland.lua" ]] \
+            || { echo "hyprland.lua missing from the skel"; exit 1; }
+          [[ -f "$root/home/axyl/.config/theme/palette.json" ]] \
+            || { echo "palette.json missing from the skel"; exit 1; }
           # /boot is the FAT partition, not part of the root filesystem, so the
-          # kernel and initramfs are checked through mcopy above.
+          # kernel and initramfs are checked through mtype above.
           sudo umount /mnt/axyl-root
           trap - EXIT
 
