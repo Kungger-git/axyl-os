@@ -129,10 +129,11 @@ image and cannot be retried.
    `/usr/local/share/axyl/`, then runs `pi/customize_rootfs.sh` under
    `arch-chroot` and deletes it.
 9. Writes `/boot/config.txt` and `cmdline.txt` with the root `PARTUUID`.
-10. Fails the build if `Image`, `initramfs-linux.img`, `config.txt`,
-    `cmdline.txt`, `start4.elf`, `fixup4.dat` or
-    `overlays/vc4-kms-v3d.dtbo` are missing; warns if `start5.elf`/`fixup5.dat`
-    are absent.
+10. Copies `/boot/dtbs/broadcom/*.dtb` to the boot-partition root, then fails
+    the build if `Image`, `initramfs-linux.img`, `config.txt`, `cmdline.txt`,
+    `start4.elf`, `fixup4.dat`, `bcm2711-rpi-4-b.dtb` or
+    `overlays/vc4-kms-v3d.dtbo` are missing; warns if the Pi 5 device tree is
+    absent.
 11. `xz -T0` (level 6, `AXYL_XZ_LEVEL`), writes `.sha256` and the manifest.
 
 `trap cleanup EXIT` unmounts `/boot` and the root, detaches the loop device,
@@ -317,8 +318,8 @@ zram/sysctl, greeter-only greetd config, hostname/hosts/locale) →
 `configure_system` (groups, greeter user, useradd, chpasswd, lock root, wheel
 sudo, timezone, locale-gen, xdg dirs, theme render, fc-cache, services,
 `set-default graphical.target`) → `install_initramfs` (`mkinitcpio -P`) →
-`write_boot_config` (config.txt + cmdline.txt with the new `PARTUUID`, Pi 5
-firmware warning) → unmount.
+`write_boot_config` (DTBs at the boot root, config.txt + cmdline.txt with the
+new `PARTUUID`, Pi 5 device-tree warning) → unmount.
 
 The installer never touches the running SD system, installs no bootloader, and
 does not keep passwordless sudo on the target.
@@ -503,7 +504,7 @@ Run mentally after every edit session:
 | Kernel panic `VFS: Unable to mount root fs` | Wrong `PARTUUID` or missing storage module | Re-flash; `sdhci`/`nvme`/`xhci_pci` must be in `MODULES` |
 | Firmware boots but no kernel output | Board DTB missing from the boot-partition root | `linux-aarch64` keeps DTBs in `/boot/dtbs/broadcom`; copy them to `/boot/` |
 | No DRM device / Hyprland uses pixman | `vc4-kms-v3d.dtbo` missing | `raspberrypi-overlays` must be installed; check `/boot/overlays/vc4-kms-v3d.dtbo` |
-| Pi 5 hangs after firmware | `start5.elf`/`fixup5.dat` missing from the bootloader package | Check the build warning; update `raspberrypi-bootloader` |
+| Pi 5 hangs after firmware | Board DTB or overlay missing from the boot partition | Check the build warning; copy `/boot/dtbs/broadcom/*.dtb` to `/boot/` and install `raspberrypi-overlays` |
 | Pi 5 does not see NVMe | PCIe disabled | `dtparam=pciex1` in `config.txt`, verify with `lspci` |
 | Card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then touch the marker |
 | Clock wrong after boot | No RTC | `systemctl restart systemd-timesyncd` |

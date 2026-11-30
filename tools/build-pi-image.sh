@@ -172,11 +172,8 @@ for f in Image initramfs-linux.img config.txt cmdline.txt start4.elf fixup4.dat 
 done
 [[ -e "$ROOT/boot/overlays/vc4-kms-v3d.dtbo" ]] \
     || die "Missing the vc4-kms-v3d overlay (raspberrypi-overlays)"
-if [[ -e "$ROOT/boot/start5.elf" && -e "$ROOT/boot/fixup5.dat" ]]; then
-    ok "Pi 5 firmware present"
-else
-    warn "Pi 5 firmware missing (start5.elf/fixup5.dat); Pi 5 will not boot"
-fi
+[[ -e "$ROOT/boot/bcm2712-rpi-5-b.dtb" ]] \
+    || warn "Pi 5 device tree missing; Pi 5 will not boot"
 
 sync
 # pacman-key leaves gpg-agent/dirmngr running inside the chroot. They keep the

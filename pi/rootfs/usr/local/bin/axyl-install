@@ -395,11 +395,10 @@ write_boot_config() {
     [[ -e /mnt/boot/overlays/vc4-kms-v3d.dtbo ]] \
         || warn "Missing /boot/overlays/vc4-kms-v3d.dtbo (raspberrypi-overlays)"
 
-    # raspberrypi-bootloader puts the firmware on /boot. start5.elf/fixup5.dat
-    # only exist in newer packages; a missing pair breaks Pi 5 boot.
-    if [[ ! -e /mnt/boot/start5.elf || ! -e /mnt/boot/fixup5.dat ]]; then
-        warn "Pi 5 firmware files are missing from /mnt/boot (start5.elf/fixup5.dat)"
-    fi
+    # Pi 5 boots from its SPI EEPROM bootloader, so the boot partition only
+    # needs config.txt, the kernel, the board DTB and the overlays.
+    [[ -e /mnt/boot/bcm2712-rpi-5-b.dtb ]] \
+        || warn "Pi 5 device tree missing; Pi 5 will not boot"
     ok "Boot configuration written"
 }
 

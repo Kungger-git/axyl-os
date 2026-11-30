@@ -312,8 +312,9 @@ firmware emulation, so CI cannot boot the desktop.
 
 ## Known limitations
 
-- **Pi 5 is experimental.** The image ships the Pi 5 firmware files when
-  `raspberrypi-bootloader` provides them; the build warns if they are missing.
+- **Pi 5 is experimental.** Its bootloader lives in the SPI EEPROM, so the
+  image only ships `config.txt`, the kernel, the `bcm2712` device tree and the
+  overlays; the build warns if the Pi 5 device tree is missing.
 - **No MangoHud** on aarch64: `axyl-game` detects the missing binary and skips
   it. GameMode and gamescope are installed.
 - **Chromium, not Brave**: `brave-bin` is x86_64-only. The `brave` shell alias
