@@ -35,7 +35,7 @@ grep -qx 'IMAGE_ID=axyl-pi' /usr/lib/os-release \
 # ── Services ─────────────────────────────────────────────────────────────────
 systemctl enable NetworkManager.service greetd.service getty@tty2.service \
     bluetooth.service systemd-timesyncd.service fstrim.timer \
-    earlyoom.service axyl-growroot.service axyl-seed.service
+    earlyoom.service axyl-growroot.service axyl-seed.service sshd.service
 systemctl disable NetworkManager-wait-online.service || true
 systemctl set-default graphical.target
 

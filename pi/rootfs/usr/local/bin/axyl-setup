@@ -23,7 +23,7 @@ user = "greeter"
 EOF
 
 for svc in NetworkManager greetd bluetooth systemd-timesyncd getty@tty2 \
-           fstrim.timer earlyoom.service; do
+           fstrim.timer earlyoom.service sshd.service; do
     if systemctl cat "$svc" &>/dev/null; then
         systemctl enable "$svc"
     fi

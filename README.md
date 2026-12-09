@@ -95,6 +95,9 @@ xz -dc axyl-pi-1.2.3-aarch64.img.xz \
    full size (once, before the desktop starts).
 3. greetd autologins as `axyl` and Hyprland starts. **User `axyl` / password
    `axyl`**, passwordless sudo. The root account is locked; use `sudo -i`.
+4. `sshd` is enabled, so the Pi is reachable without a monitor:
+   `ssh axyl@<pi-ip>` (hostname `axyl`; there is no mDNS responder in the
+   image), password `axyl`.
 
 ### Wi-Fi
 
@@ -332,7 +335,7 @@ firmware emulation, so CI cannot boot the desktop.
 
 | Account | Password | Notes |
 |---|---|---|
-| `axyl` | `axyl` | Desktop user, passwordless sudo on the image |
+| `axyl` | `axyl` | Desktop user, passwordless sudo on the image, SSH login |
 | `root` | locked | `sudo -i` |
 
 `axyl-setup` (installed systems) re-applies the greeter-only greetd config,

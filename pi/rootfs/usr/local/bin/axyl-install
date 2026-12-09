@@ -359,7 +359,7 @@ configure_system() {
 
     run_arch_chroot /mnt systemctl enable \
         NetworkManager.service greetd.service bluetooth.service getty@tty2.service \
-        systemd-timesyncd.service fstrim.timer earlyoom.service
+        systemd-timesyncd.service fstrim.timer earlyoom.service sshd.service
     run_arch_chroot /mnt systemctl disable NetworkManager-wait-online.service || true
     run_arch_chroot /mnt systemctl set-default graphical.target
     ok "System configured"

@@ -216,7 +216,8 @@ Runs inside an aarch64 chroot after `pacstrap`, before the image is sealed.
 3. Hostname `axyl` and `/etc/hosts`.
 4. Branding: `install -Dm644 /etc/os-release /usr/lib/os-release`.
 5. `systemctl enable`: NetworkManager, greetd, getty@tty2, bluetooth,
-   systemd-timesyncd, fstrim.timer, earlyoom, `axyl-growroot`, `axyl-seed`;
+   systemd-timesyncd, fstrim.timer, earlyoom, `axyl-growroot`, `axyl-seed`,
+   `sshd`;
    `disable NetworkManager-wait-online`; `set-default graphical.target`.
 6. Create the `greeter` group/user if the package did not.
 7. `groupadd -f` for wheel/audio/video/render/input/storage/optical/network,
