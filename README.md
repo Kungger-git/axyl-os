@@ -349,7 +349,7 @@ passwordless sudo on the target.
 | Rainbow screen / no HDMI output | Firmware did not find `config.txt` or `Image` | Check the FAT partition; the build verifies both files |
 | Firmware boots but there is no kernel output | Board DTB missing from the boot-partition root | `ls /boot/bcm271*-*.dtb`; the build copies them from `/boot/dtbs/broadcom` |
 | `dtoverlay=`/`dtparam=` lines are ignored | The firmware resolves overlay targets through the base DTB's labels, and ALARM ships upstream trees (`spi` rather than `spi0`) | Use labels that exist or an overlay with `target-path`; verify in `/proc/device-tree` |
-| 3.5" SPI LCD stays blank | fbtft is a plain framebuffer, not a KMS output, and the SPI node needs `cs-gpios` | Console only (see *SPI display console* below); Hyprland needs HDMI or DSI |
+| 3.5" SPI LCD stays blank | fbtft is a plain framebuffer, not a KMS output, and the SPI node needs `cs-gpios`; a wrong DC pin or the default init sequence also leaves the panel white | Console only: overlay with `cs-gpios`, the board's DC/RESET pins and its `MADCTL` init (see *SPI display console*); Wayland needs HDMI or DSI |
 | No DRM device / Hyprland falls back to pixman | `vc4-kms-v3d.dtbo` missing | Install `raspberrypi-overlays`; `ls /boot/overlays/vc4-kms-v3d.dtbo` |
 | Kernel panic `VFS: Unable to mount root fs` | Root `PARTUUID` mismatch or missing storage module | Re-flash; the initramfs includes `sdhci`, `nvme`, `xhci_pci`, `usb_storage` |
 | Desktop starts but the card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then `sudo touch /var/lib/axyl/grown` |
@@ -377,6 +377,8 @@ to a GPIO lookup pinned to the `pinctrl-bcm2835` label and never probes):
 /dts-v1/;
 /plugin/;
 / {
+    compatible = "brcm,bcm2711";
+
     fragment@0 {
         target-path = "/soc/spi@7e204000";
         __overlay__ {
@@ -386,21 +388,56 @@ to a GPIO lookup pinned to the `pinctrl-bcm2835` label and never probes):
             dmas = <&dma 6>, <&dma 7>;
             dma-names = "tx", "rx";
             cs-gpios = <&gpio 8 1>, <&gpio 7 1>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+
             display@0 {
                 compatible = "ilitek,ili9486";
                 reg = <0>;
-                spi-max-frequency = <32000000>;
-                rotate = <90>;
+                pinctrl-names = "default";
+                pinctrl-0 = <&panel_pins>;
+                spi-max-frequency = <16000000>;
+                txbuflen = <32768>;
+                rotate = <0>;
+                bgr = <0>;
                 fps = <30>;
                 buswidth = <8>;
-                dc-gpios = <&gpio 25 0>;
-                reset-gpios = <&gpio 27 1>;
-                led-gpios = <&gpio 18 0>;
+                regwidth = <16>;
+                dc-gpios = <&gpio 24 0>;
+                reset-gpios = <&gpio 25 1>;
+                init = <0x10000b0 0x00
+                        0x1000011
+                        0x20000ff
+                        0x100003a 0x55
+                        0x1000036 0x28
+                        /* ... gamma E0/E1/E2, then 0x36 0x28, 0x11, 0x29 ... */>;
+            };
+        };
+    };
+
+    fragment@1 {
+        target-path = "/soc/gpio@7e200000";
+        __overlay__ {
+            panel_pins: panel_pins {
+                brcm,pins = <17 24 25>;
+                brcm,function = <0 0 0>;
+                brcm,pull = <0 0 0>;
             };
         };
     };
 };
 ```
+
+Three details are easy to get wrong and all produce "backlight on, white
+screen" — the panel receiving valid SPI but decoding nothing:
+
+- **Pins vary by board.** The Waveshare 3.5" A / "3.5 Inch RPi Display"
+  (XPT2046 touch) uses **DC = GPIO24, RESET = GPIO25**; the 3.2" boards use
+  DC 25 / RESET 27. A wrong DC leaves every command byte on the data line.
+- **The init sequence is not fbtft's default.** These panels need `0xB0`
+  before sleep-out and `MADCTL 0x36 0x28`, plus `regwidth = <16>`.
+- **The control pins must be muxed as GPIO.** Add the `panel_pins` group, or
+  the pins keep whatever alt function the firmware left them in.
 
 Build it with `dtc -@ -I dts -O dtb`, drop the result in `/boot/overlays/`,
 enable it in `config.txt` with `dtoverlay=<name>`, and keep `console=tty1` in
