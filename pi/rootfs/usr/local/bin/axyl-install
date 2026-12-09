@@ -227,7 +227,9 @@ partition_disk() {
     parted -s "$DISK" mklabel msdos
     parted -s "$DISK" unit MiB mkpart primary fat32 1 513
     parted -s "$DISK" set 1 boot on
-    parted -s "$DISK" mkpart primary ext4 513 100%
+    # `unit` is per-invocation: without it here, 513 is decimal MB and the
+    # root partition starts inside the 513 MiB boot partition.
+    parted -s "$DISK" unit MiB mkpart primary ext4 513 100%
     partprobe "$DISK" 2>/dev/null || true
     udevadm settle 2>/dev/null || true
     sleep 1

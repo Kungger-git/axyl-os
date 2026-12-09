@@ -95,6 +95,8 @@ xz -dc axyl-pi-1.2.3-aarch64.img.xz \
    full size (once, before the desktop starts).
 3. greetd autologins as `axyl` and Hyprland starts. **User `axyl` / password
    `axyl`**, passwordless sudo. The root account is locked; use `sudo -i`.
+   The session wrapper waits for the vc4 KMS device before launching
+   Hyprland, so a late driver probe does not drop the boot to a text greeter.
 4. `sshd` is enabled, so the Pi is reachable without a monitor:
    `ssh axyl@<pi-ip>` (hostname `axyl`; there is no mDNS responder in the
    image), password `axyl`.
@@ -149,7 +151,7 @@ cannot do this. **Pi 5 NVMe** works through the PCIe connector with
 | Bar | Waybar | generated `config` + `style.css` |
 | Notifications | Mako | generated config |
 | Launcher / menus | Rofi | `drun`, window switcher, power, services, keybinds, Wi-Fi |
-| Terminal | Foot | Kitty installed as a fallback |
+| Terminal | Foot | Wayland-native |
 | Browser | Chromium (`chromium-wayland`) | Brave is x86_64-only upstream |
 | File manager | Dolphin (KDE/KIO) | Kvantum + qt6ct + `kdeglobals` |
 | Editor | Neovim | vendored `lazy.nvim` tree, no network at startup |
@@ -351,6 +353,7 @@ passwordless sudo on the target.
 | `dtoverlay=`/`dtparam=` lines are ignored | The firmware resolves overlay targets through the base DTB's labels, and ALARM ships upstream trees (`spi` rather than `spi0`) | Use labels that exist or an overlay with `target-path`; verify in `/proc/device-tree` |
 | 3.5" SPI LCD stays blank | fbtft is a plain framebuffer, not a KMS output, and the SPI node needs `cs-gpios`; a wrong DC pin or the default init sequence also leaves the panel white | Console only: overlay with `cs-gpios`, the board's DC/RESET pins and its `MADCTL` init (see *SPI display console*); Wayland needs HDMI or DSI |
 | No DRM device / Hyprland falls back to pixman | `vc4-kms-v3d.dtbo` missing | Install `raspberrypi-overlays`; `ls /boot/overlays/vc4-kms-v3d.dtbo` |
+| Boots to the text greeter instead of Hyprland | greetd started before vc4 published a DRM node, or Hyprland exited | The session wrapper waits for `/dev/dri/card*`; check `journalctl -u greetd` and `/dev/dri/` |
 | Kernel panic `VFS: Unable to mount root fs` | Root `PARTUUID` mismatch or missing storage module | Re-flash; the initramfs includes `sdhci`, `nvme`, `xhci_pci`, `usb_storage` |
 | Desktop starts but the card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then `sudo touch /var/lib/axyl/grown` |
 | Wi-Fi menu lists nothing | NetworkManager not running or the interface is rfkill-blocked | `sudo systemctl status NetworkManager`, `rfkill list` |

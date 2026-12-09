@@ -42,6 +42,16 @@ if grep -qiE 'dummy-virt|qemu' /proc/device-tree/compatible 2>/dev/null \
     fi
 fi
 
+# greetd can start this before vc4 has published a DRM node. Hyprland exits
+# immediately without one and greetd falls back to the text greeter, which
+# looks like a boot straight to a console instead of the desktop.
+if [[ "${WLR_RENDERER:-}" != "pixman" ]]; then
+    for _ in {1..50}; do
+        compgen -G '/dev/dri/card[0-9]*' >/dev/null && break
+        sleep 0.2
+    done
+fi
+
 if [[ -x "$HOME/.config/theme/render.py" ]]; then
     "$HOME/.config/theme/render.py" || true
 fi

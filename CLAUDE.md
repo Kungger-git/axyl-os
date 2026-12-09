@@ -252,6 +252,7 @@ systemd → greetd (VT7)
        ├─ AXYL_PLATFORM=pi, AXYL_BROWSER=chromium-wayland, AXYL_PERF=1
        ├─ WLR_NO_HARDWARE_CURSORS=1 (vc4 cursor planes under wlroots)
        ├─ VM guard: WLR_RENDERER=pixman only when /dev/dri/renderD128 is absent
+       ├─ waits for /dev/dri/card* so vc4 is ready before Hyprland
        ├─ runs ~/.config/theme/render.py
        └─ exec dbus-run-session start-hyprland
             └─ hyprland.lua requires conf/{monitors,env,autostart,appearance,
@@ -393,7 +394,7 @@ Key groups: base + `linux-aarch64` + `linux-firmware` +
 install/boot `arch-install-scripts dosfstools e2fsprogs exfatprogs ntfs-3g
 parted gptfdisk` (+ `cloud-utils`); graphics `mesa vulkan-broadcom
 vulkan-icd-loader`; desktop `hyprland greetd xorg-xwayland waybar mako
-hyprlock hypridle hyprpicker rofi kitty foot`; audio `pipewire{,-alsa,-pulse,
+hyprlock hypridle hyprpicker rofi foot`; audio `pipewire{,-alsa,-pulse,
 -audio} wireplumber gst-plugin-pipewire pavucontrol playerctl`; network
 `networkmanager wpa_supplicant iw wireless-regdb bluez bluez-utils openssh`;
 power `zram-generator earlyoom`; gaming `gamescope gamemode flatpak`; KDE
@@ -401,12 +402,12 @@ power `zram-generator earlyoom`; gaming `gamescope gamemode flatpak`; KDE
 qt6-multimedia`; Qt/portal `qt5-wayland qt6-wayland qt5ct qt6ct kvantum
 kvantum-theme-materia xdg-desktop-portal{,-hyprland,-gtk} xdg-user-dirs
 xdg-utils polkit polkit-gnome gnome-keyring libsecret`; shell/apps `zsh
-zsh-autosuggestions zsh-syntax-highlighting zsh-completions starship neovim vim
-nano cava ranger fastfetch btop htop imv mpv zathura zathura-pdf-mupdf`; dev
+zsh-autosuggestions zsh-syntax-highlighting zsh-completions starship neovim
+nano cava ranger fastfetch btop imv mpv zathura zathura-pdf-mupdf`; dev
 `git curl wget python ripgrep fd fzf jq tree-sitter`; browser `chromium gtk3
 nss alsa-lib ttf-dejavu`; fonts `ttf-jetbrains-mono{,-nerd}
-ttf-nerd-fonts-symbols otf-font-awesome noto-fonts noto-fonts-emoji
-terminus-font`; theme `papirus-icon-theme adwaita-icon-theme
+ttf-nerd-fonts-symbols otf-font-awesome noto-fonts noto-fonts-emoji`; theme
+`papirus-icon-theme adwaita-icon-theme
 gnome-themes-extra`; Wayland tools `cliphist wl-clipboard grim slurp`; utils
 `udisks2 procps-ng psmisc util-linux rsync pv less man-db man-pages
 bash-completion zip unzip 7zip`.
@@ -523,6 +524,7 @@ Run mentally after every edit session:
 | Colours/layout revert after re-login | Generated files | Change `palette.json`/`designs.json`, run `render.py` |
 | Gaps, rounding or blur stop applying | `conf/design.lua` missing | Run `render.py` |
 | Black screen / no cursor | vc4 cursor planes | `WLR_NO_HARDWARE_CURSORS=1` is set in the session |
+| Boots to the text greeter instead of Hyprland | greetd raced the vc4 DRM node | the wrapper waits for `/dev/dri/card*`; check `/dev/dri/` and `journalctl -u greetd` |
 | Bar missing after switching to `violet` | the dock is bottom-anchored | expected; `themes.py set ember` |
 | `hyprctl keyword …` returns "unknown request" | Lua config on Hyprland 0.5x | `hyprctl eval "hl.config({...})"` |
 | No sound | Wrong sink / Pi 5 has no analog jack | `wpctl status`, `pavucontrol`, HDMI audio |

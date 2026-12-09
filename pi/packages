@@ -26,7 +26,6 @@ mesa
 vulkan-broadcom
 vulkan-icd-loader
 
-alsa-firmware
 alsa-ucm-conf
 alsa-utils
 
@@ -39,7 +38,6 @@ hyprlock
 hypridle
 hyprpicker
 rofi
-kitty
 foot
 
 pipewire
@@ -99,13 +97,11 @@ zsh-syntax-highlighting
 zsh-completions
 starship
 neovim
-vim
 nano
 cava
 ranger
 fastfetch
 btop
-htop
 imv
 mpv
 zathura
@@ -134,7 +130,6 @@ ttf-nerd-fonts-symbols
 otf-font-awesome
 noto-fonts
 noto-fonts-emoji
-terminus-font
 
 papirus-icon-theme
 adwaita-icon-theme
