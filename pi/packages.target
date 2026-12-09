@@ -95,6 +95,7 @@ zsh-syntax-highlighting
 zsh-completions
 starship
 neovim
+vim
 nano
 cava
 ranger

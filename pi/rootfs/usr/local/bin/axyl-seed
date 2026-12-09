@@ -36,8 +36,15 @@ seed_wpa_supplicant() {
     local file=$BOOT/wpa_supplicant.conf ssid psk
     ssid="$(sed -n 's/^[[:space:]]*ssid="\(.*\)"/\1/p' "$file" | head -n1)"
     psk="$(sed -n 's/^[[:space:]]*psk="\(.*\)"/\1/p' "$file" | head -n1)"
-    apply_wifi "$ssid" "$psk" || true
-    rm -f "$file"
+    if [[ -z "$ssid" ]]; then
+        echo "axyl-seed: no ssid in $file; leaving it in place" >&2
+        return 0
+    fi
+    if apply_wifi "$ssid" "$psk"; then
+        rm -f "$file"
+    else
+        echo "axyl-seed: could not join '$ssid'; keeping $file for the next boot" >&2
+    fi
 }
 
 seed_imager() {
@@ -61,8 +68,15 @@ if hostname:
 PY
 )"
     [[ -n "${SEED_HOSTNAME:-}" ]] && apply_hostname "$SEED_HOSTNAME"
-    [[ -n "${SEED_SSID:-}" ]] && apply_wifi "$SEED_SSID" "${SEED_PSK:-}" "${SEED_HIDDEN:-false}" || true
-    rm -f "$file"
+    local wifi_ok=1
+    if [[ -n "${SEED_SSID:-}" ]]; then
+        apply_wifi "$SEED_SSID" "${SEED_PSK:-}" "${SEED_HIDDEN:-false}" || wifi_ok=0
+    fi
+    if (( wifi_ok )); then
+        rm -f "$file"
+    else
+        echo "axyl-seed: could not join '${SEED_SSID}'; keeping $file for the next boot" >&2
+    fi
 }
 
 [[ -f "$BOOT/wpa_supplicant.conf" ]] && seed_wpa_supplicant

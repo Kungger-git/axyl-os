@@ -110,8 +110,9 @@ first boot so the Pi comes up online:
 - `/boot/custom.toml` written by Raspberry Pi Imager, which also sets the
   hostname.
 
-`axyl-seed` applies the file through NetworkManager and deletes it. Both files
-are on the FAT partition, so they can be created from any OS.
+`axyl-seed` applies the file through NetworkManager and deletes it after a
+successful connect; if the join fails it keeps the file and retries on the next
+boot. Both files are on the FAT partition, so they can be created from any OS.
 
 ## Install to NVMe or USB SSD
 

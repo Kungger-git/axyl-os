@@ -279,7 +279,8 @@ systemd → greetd (VT7)
 - resolves the root block device, its parent disk and partition number;
 - `growpart <disk> <part>` (falls back to `parted resizepart`), `partx -u`,
   `resize2fs`;
-- touches `/var/lib/axyl/grown`.
+- touches `/var/lib/axyl/grown` only after verifying the filesystem fills the
+  partition; otherwise the unit fails and retries on the next boot.
 
 `axyl-seed.service` (oneshot, `Wants/After=NetworkManager`,
 `Before=greetd.service`):
@@ -402,7 +403,7 @@ power `zram-generator earlyoom`; gaming `gamescope gamemode flatpak`; KDE
 qt6-multimedia`; Qt/portal `qt5-wayland qt6-wayland qt5ct qt6ct kvantum
 kvantum-theme-materia xdg-desktop-portal{,-hyprland,-gtk} xdg-user-dirs
 xdg-utils polkit polkit-gnome gnome-keyring libsecret`; shell/apps `zsh
-zsh-autosuggestions zsh-syntax-highlighting zsh-completions starship neovim
+zsh-autosuggestions zsh-syntax-highlighting zsh-completions starship neovim vim
 nano cava ranger fastfetch btop imv mpv zathura zathura-pdf-mupdf`; dev
 `git curl wget python ripgrep fd fzf jq tree-sitter`; browser `chromium gtk3
 nss alsa-lib ttf-dejavu`; fonts `ttf-jetbrains-mono{,-nerd}

@@ -10,17 +10,32 @@ root_dev="$(readlink -f "$root_src")"
 disk_name="$(lsblk -no PKNAME "$root_dev" 2>/dev/null | head -n1 | tr -d '[:space:]')"
 part_num="$(cat "/sys/class/block/$(basename "$root_dev")/partition" 2>/dev/null || true)"
 
-if [[ -n "$disk_name" && -n "$part_num" ]]; then
-    disk="/dev/$disk_name"
-    if command -v growpart >/dev/null 2>&1; then
-        # growpart exits 1 when the partition already fills the disk.
-        growpart "$disk" "$part_num" || true
-    else
-        parted -s "$disk" resizepart "$part_num" 100% || true
-        partprobe "$disk" 2>/dev/null || true
-    fi
-    resize2fs "$root_dev" || true
+if [[ -z "$disk_name" || -z "$part_num" ]]; then
+    echo "axyl-growroot: cannot resolve the root disk/partition" >&2
+    exit 1
 fi
 
-install -d "$(dirname "$MARKER")"
-touch "$MARKER"
+disk="/dev/$disk_name"
+if command -v growpart >/dev/null 2>&1; then
+    # growpart exits 1 when the partition already fills the disk.
+    growpart "$disk" "$part_num" || true
+else
+    parted -s "$disk" resizepart "$part_num" 100% || true
+    partprobe "$disk" 2>/dev/null || true
+fi
+resize2fs "$root_dev" || true
+
+fs_bytes="$(dumpe2fs -h "$root_dev" 2>/dev/null | awk -F: '
+    /^Block count:/ { gsub(/[[:space:]]/, "", $2); count = $2 }
+    /^Block size:/  { gsub(/[[:space:]]/, "", $2); size  = $2 }
+    END { if (count && size) printf "%.0f\n", count * size }')"
+part_bytes="$(blockdev --getsize64 "$root_dev" 2>/dev/null || echo 0)"
+if [[ -n "$fs_bytes" ]] \
+        && (( part_bytes > 0 && fs_bytes + 1048576 >= part_bytes )); then
+    install -d "$(dirname "$MARKER")"
+    touch "$MARKER"
+    exit 0
+fi
+
+echo "axyl-growroot: filesystem did not grow to fill $root_dev; retrying next boot" >&2
+exit 1
