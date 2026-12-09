@@ -69,7 +69,7 @@ else
     DISK="$IMAGE"
 fi
 
-START="$(sfdisk -d "$DISK" | sed -n 's/.*img1 *: *start=\([0-9]*\).*/\1/p')"
+START="$(sfdisk -d "$DISK" | sed -n 's/.*: *start= *\([0-9][0-9]*\).*/\1/p' | head -n1)"
 [[ -n "$START" ]] || die "could not find the boot partition in $DISK"
 OFFSET=$((START * 512))
 
@@ -83,7 +83,7 @@ QEMU=(qemu-system-aarch64
     -M virt -cpu cortex-a72 -m "$MEM" -smp "$CPUS"
     -kernel "$WORK/Image" -initrd "$WORK/initramfs.img"
     -drive "if=none,id=root,format=raw,file=$DISK"
-    -device virtio-blk-device,drive=root)
+    -device virtio-blk-pci,drive=root)
 
 if (( GRAPHICAL )); then
     QEMU+=(-append "root=/dev/vda2 rw rootwait quiet console=tty1"
