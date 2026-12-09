@@ -398,7 +398,7 @@ to a GPIO lookup pinned to the `pinctrl-bcm2835` label and never probes):
                 pinctrl-0 = <&panel_pins>;
                 spi-max-frequency = <16000000>;
                 txbuflen = <32768>;
-                rotate = <0>;
+                rotate = <270>;
                 bgr = <0>;
                 fps = <30>;
                 buswidth = <8>;
@@ -438,6 +438,11 @@ screen" — the panel receiving valid SPI but decoding nothing:
   before sleep-out and `MADCTL 0x36 0x28`, plus `regwidth = <16>`.
 - **The control pins must be muxed as GPIO.** Add the `panel_pins` group, or
   the pins keep whatever alt function the firmware left them in.
+- **Rotation is not the usual 0/90.** With `MADCTL 0x28` the controller already
+  scans landscape, so `rotate = <0>` renders transposed (`320,480` in
+  `/sys/class/graphics/fb0/virtual_size`, console `40x30`). `rotate = <270>`
+  gives the upright `480,320` surface (`60x40`). Check `virtual_size` rather
+  than guessing.
 
 Build it with `dtc -@ -I dts -O dtb`, drop the result in `/boot/overlays/`,
 enable it in `config.txt` with `dtoverlay=<name>`, and keep `console=tty1` in
