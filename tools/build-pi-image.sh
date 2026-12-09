@@ -160,6 +160,13 @@ cp -f "$ROOT"/boot/dtbs/broadcom/*.dtb "$ROOT/boot/"
 
 PARTUUID="$(blkid -s PARTUUID -o value "${LOOP}p2")"
 [[ -n "$PARTUUID" ]] || die "Could not read the root PARTUUID"
+BOOT_PARTUUID="$(blkid -s PARTUUID -o value "${LOOP}p1")"
+[[ -n "$BOOT_PARTUUID" ]] || die "Could not read the boot PARTUUID"
+cat > "$ROOT/etc/fstab" <<EOF
+PARTUUID=$PARTUUID / ext4 rw,noatime 0 1
+PARTUUID=$BOOT_PARTUUID /boot vfat rw,fmask=0077,dmask=0077 0 2
+EOF
+chmod 0644 "$ROOT/etc/fstab"
 install -Dm644 "$SRC/pi/boot/config.txt" "$ROOT/boot/config.txt"
 sed "s/@PARTUUID@/$PARTUUID/" "$SRC/pi/boot/cmdline.txt" > "$ROOT/boot/cmdline.txt"
 chmod 0644 "$ROOT/boot/cmdline.txt"

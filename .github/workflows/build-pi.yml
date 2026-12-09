@@ -151,6 +151,11 @@ jobs:
           done
           grep -q '^\[initial_session\]' "$root/etc/greetd/config.toml" \
             || { echo "greetd autologin missing"; exit 1; }
+          # Without an fstab entry /boot never mounts, so config.txt edits and
+          # kernel upgrades land on the root filesystem instead of the firmware
+          # partition.
+          grep -qE '^PARTUUID=[0-9a-f-]+ /boot vfat ' "$root/etc/fstab" \
+            || { echo "/etc/fstab does not mount the boot partition"; exit 1; }
           if [[ ! -f "$root/home/axyl/.config/hypr/hyprland.lua" ]]; then
             echo "hyprland.lua missing from the home directory"
             ls -la "$root/etc/skel/.config/hypr" || true
@@ -242,10 +247,14 @@ jobs:
         run: |
           set -euo pipefail
           files=(dist/*.part-* dist/*.sha256 dist/*manifest.txt dist/reassemble-image.sh)
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          # No checkout in this job, so gh cannot infer the repository and every
+          # command fails with "not a git repository" unless --repo is explicit.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
               --title "Axyl Linux ${GITHUB_REF_NAME#pi-v} (Raspberry Pi)" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi

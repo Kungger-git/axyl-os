@@ -348,6 +348,8 @@ passwordless sudo on the target.
 |---|---|---|
 | Rainbow screen / no HDMI output | Firmware did not find `config.txt` or `Image` | Check the FAT partition; the build verifies both files |
 | Firmware boots but there is no kernel output | Board DTB missing from the boot-partition root | `ls /boot/bcm271*-*.dtb`; the build copies them from `/boot/dtbs/broadcom` |
+| `dtoverlay=`/`dtparam=` lines are ignored | The firmware resolves overlay targets through the base DTB's labels, and ALARM ships upstream trees (`spi` rather than `spi0`) | Use labels that exist or an overlay with `target-path`; verify in `/proc/device-tree` |
+| 3.5" SPI LCD stays blank | fbtft is a plain framebuffer, not a KMS output, and the SPI node needs `cs-gpios` | Console only (see *SPI display console* below); Hyprland needs HDMI or DSI |
 | No DRM device / Hyprland falls back to pixman | `vc4-kms-v3d.dtbo` missing | Install `raspberrypi-overlays`; `ls /boot/overlays/vc4-kms-v3d.dtbo` |
 | Kernel panic `VFS: Unable to mount root fs` | Root `PARTUUID` mismatch or missing storage module | Re-flash; the initramfs includes `sdhci`, `nvme`, `xhci_pci`, `usb_storage` |
 | Desktop starts but the card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then `sudo touch /var/lib/axyl/grown` |
@@ -358,3 +360,49 @@ passwordless sudo on the target.
 | Theme changes revert after re-login | Most configs are generated | Change `theme/palette.json`, run `render.py` |
 | Pi 4 will not boot from the USB SSD | EEPROM boot order still SD-first | Update the bootloader EEPROM |
 | Pi 5 does not see the NVMe drive | PCIe disabled or unsupported HAT | `dtparam=pciex1` in `config.txt`, check `lspci` |
+
+### SPI display console
+
+The desktop needs a KMS output, so an SPI panel (Waveshare 3.5" and similar
+ILI9486 boards) can only carry the text console through the staging `fbtft`
+driver. The Raspberry Pi firmware overlay for it cannot be used as-is: it
+targets `&spi0`, and ALARM's upstream device tree labels that controller
+`spi`, so the overlay is skipped without an error.
+
+Ship a small overlay that targets the node by path instead, and give the SPI
+controller the chip selects (without `cs-gpios` the bcm2835 driver falls back
+to a GPIO lookup pinned to the `pinctrl-bcm2835` label and never probes):
+
+```dts
+/dts-v1/;
+/plugin/;
+/ {
+    fragment@0 {
+        target-path = "/soc/spi@7e204000";
+        __overlay__ {
+            status = "okay";
+            pinctrl-names = "default";
+            pinctrl-0 = <&spi0_gpio7>;
+            dmas = <&dma 6>, <&dma 7>;
+            dma-names = "tx", "rx";
+            cs-gpios = <&gpio 8 1>, <&gpio 7 1>;
+            display@0 {
+                compatible = "ilitek,ili9486";
+                reg = <0>;
+                spi-max-frequency = <32000000>;
+                rotate = <90>;
+                fps = <30>;
+                buswidth = <8>;
+                dc-gpios = <&gpio 25 0>;
+                reset-gpios = <&gpio 27 1>;
+                led-gpios = <&gpio 18 0>;
+            };
+        };
+    };
+};
+```
+
+Build it with `dtc -@ -I dts -O dtb`, drop the result in `/boot/overlays/`,
+enable it in `config.txt` with `dtoverlay=<name>`, and keep `console=tty1` in
+`cmdline.txt`; `/boot` must be mounted (the build writes that fstab entry).
+

@@ -482,6 +482,9 @@ Run mentally after every edit session:
   target and no `archiso*` hook.
 - `pi/boot/config.txt` keeps `arm_64bit=1`, `kernel=Image`,
   `dtoverlay=vc4-kms-v3d`, and the `[pi5] dtparam=pciex1` block.
+- `/etc/fstab` mounts both the root and the `AXYLBOOT` partition at `/boot`;
+  without the second entry `config.txt` lives only on the FAT partition and is
+  invisible to the running system.
 - `pi/rootfs/etc/greetd/config.toml` keeps `[initial_session]`; the config
   written by `axyl-install`/`axyl-setup` must not have it.
 - `/etc/axyl/variant` says `pi`; `os-release` carries `IMAGE_ID=axyl-pi`.
@@ -505,6 +508,8 @@ Run mentally after every edit session:
 | Kernel panic `VFS: Unable to mount root fs` | Wrong `PARTUUID` or missing storage module | Re-flash; `sdhci`/`nvme`/`xhci_pci` must be in `MODULES` |
 | Firmware boots but no kernel output | Board DTB missing from the boot-partition root | `linux-aarch64` keeps DTBs in `/boot/dtbs/broadcom`; copy them to `/boot/` |
 | No DRM device / Hyprland uses pixman | `vc4-kms-v3d.dtbo` missing | `raspberrypi-overlays` must be installed; check `/boot/overlays/vc4-kms-v3d.dtbo` |
+| `dtoverlay=`/`dtparam=` in `config.txt` silently do nothing | ALARM ships the upstream device trees, whose labels differ from Raspberry Pi's (`spi` instead of `spi0`, no `mmcnr`/`wifi`/`i2c_arm`), so the firmware cannot resolve the overlay's `target = <&spi0>` and skips it | Reference a label that exists (`gpio`, `dma`, `pcie0`) or write the overlay with `target-path`; check the result in `/proc/device-tree` |
+| 3.5" SPI panel (Waveshare/ILI9486) stays blank | fbtft produces a legacy framebuffer, never a KMS output, and `bcm2835_spi_setup()` defers forever unless the SPI node has `cs-gpios` | Console only: overlay with `cs-gpios = <&gpio 8 1>, <&gpio 7 1>`, `dmas`, `pinctrl-0 = <&spi0_gpio7>` and a `display@0` child; Wayland needs HDMI or DSI |
 | Pi 5 hangs after firmware | Board DTB or overlay missing from the boot partition | Check the build warning; copy `/boot/dtbs/broadcom/*.dtb` to `/boot/` and install `raspberrypi-overlays` |
 | Pi 5 does not see NVMe | PCIe disabled | `dtparam=pciex1` in `config.txt`, verify with `lspci` |
 | Card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then touch the marker |
