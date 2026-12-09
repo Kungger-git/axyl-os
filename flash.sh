@@ -110,6 +110,9 @@ while read -r name size tran type model; do
     [[ "$tran" == "usb" || "$name" == mmcblk* ]] || continue
     dev="/dev/$name"
     [[ "$dev" == "$ROOT_DRIVE" ]] && continue
+    # Empty card-reader slots report 0 bytes and can never hold the image.
+    bytes="$(blockdev --getsize64 "$dev" 2>/dev/null || echo 0)"
+    (( bytes > 0 )) || continue
     TARGETS+=("$dev")
     printf "  ${ACCENT}[%-2d]${RESET}  ${BOLD}%-14s${RESET}  ${FG}%-8s${RESET}  ${MUTED}%s${RESET}\n" \
         "${#TARGETS[@]}" "$dev" "$size" "${model:-Unknown}"
