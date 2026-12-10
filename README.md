@@ -61,8 +61,10 @@ blur, shadows and animations disabled; `hypr-effects full` turns them back on.
 - A Raspberry Pi 4B (2 GB or more; 4 GB recommended), CM4, CM5, or a Pi 5.
 - A microSD card of at least 8 GB. The image is 8 GiB uncompressed; the root
   filesystem is expanded to the card's real size on first boot.
-- A card reader on the machine you flash from.
-- A USB keyboard and an HDMI display for the first boot.
+- A card reader on the machine you flash from, with NetworkManager running if
+  you want `flash.sh` to provision the current Wi-Fi network.
+- An HDMI display and a USB keyboard are optional: without HDMI the tty1
+  console runs on an attached 3.5" SPI panel.
 
 ## Download
 
@@ -78,10 +80,16 @@ verify them with the bundled script:
 ```bash
 sudo ./flash.sh                                  # newest image under axyl-out/pi
 sudo ./flash.sh axyl-out/pi/axyl-pi-*.img.xz     # explicit image
+sudo ./flash.sh axyl-pi-1.2.3.img.xz --no-wifi   # skip Wi-Fi provisioning
 ```
 
 `flash.sh` lists only SD cards and USB disks, verifies the `.sha256`, asks you
-to type `FLASH`, and reads the written data back. Any other writer works too:
+to type `FLASH`, and reads the written data back. After verification it copies
+the host's active Wi-Fi credentials (SSID and WPA-PSK from NetworkManager)
+onto the boot partition as `/boot/wpa_supplicant.conf`, so a freshly flashed
+Pi joins the same network on first boot and deletes the file. The secret is
+never printed; `--no-wifi` skips the step, and a host without an active Wi-Fi
+connection only gets a warning. Any other writer works too:
 
 ```bash
 xz -dc axyl-pi-1.2.3-aarch64.img.xz \
@@ -105,8 +113,10 @@ xz -dc axyl-pi-1.2.3-aarch64.img.xz \
 
 ### Wi-Fi
 
-Either open the menu with `Super + Shift + N`, or seed the network before the
-first boot so the Pi comes up online:
+`flash.sh` seeds the host's active Wi-Fi credentials automatically, so a card
+flashed from a machine on your network comes up online. To use a different
+network, open the menu with `Super + Shift + N`, or put a seed file on the boot
+partition before the first boot:
 
 - `/boot/wpa_supplicant.conf` with `ssid="…"` and `psk="…"`, or
 - `/boot/custom.toml` written by Raspberry Pi Imager, which also sets the

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Usage: sudo ./flash.sh [path/to/image.img.xz] [--no-verify]
+# Usage: sudo ./flash.sh [path/to/image.img.xz] [--no-verify] [--no-wifi]
 # Writes an Axyl Raspberry Pi image to an SD card or USB drive. Internal disks
 # are never listed, the checksum is verified, and the written data is read back.
+# The host's active Wi-Fi credentials are seeded onto the boot partition so the
+# Pi joins that network on first boot; --no-wifi skips that step.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,12 +24,14 @@ warn() { echo -e "${RED} !  ${RESET}$*"; }
 note() { echo -e "${MUTED}    $*${RESET}"; }
 
 VERIFY=1
+WIFI=1
 IMAGE=""
 for arg in "$@"; do
     case "$arg" in
         --no-verify) VERIFY=0 ;;
+        --no-wifi) WIFI=0 ;;
         -h|--help)
-            sed -n '2,4p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         -*) err "Unknown option: $arg" ;;
@@ -170,6 +174,71 @@ if (( VERIFY )); then
     actual="$(head -c "$IMAGE_BYTES" "$TARGET_DEV" | sha256sum | cut -d' ' -f1)"
     [[ "$expected" == "$actual" ]] || err "Read-back verification failed; re-flash the card"
     ok "Read-back verified"
+fi
+
+# ── Seed the host's Wi-Fi credentials ───────────────────────────────────────
+# Written after read-back verification because the seed lands inside the
+# hashed region of the boot partition. axyl-seed applies it on first boot and
+# deletes the file once the Pi joins the network.
+seed_wifi() {
+    local dev conn keymgmt ssid psk start loop mnt
+    if ! command -v nmcli >/dev/null 2>&1; then
+        warn "nmcli not found; the Pi will boot without Wi-Fi until you seed it"
+        return 0
+    fi
+    dev="$(nmcli -t -f DEVICE,TYPE,STATE dev status 2>/dev/null \
+        | awk -F: '$2 == "wifi" && $3 == "connected" { print $1; exit }')"
+    if [[ -z "$dev" ]]; then
+        warn "No active Wi-Fi connection; the Pi will boot without Wi-Fi"
+        return 0
+    fi
+    conn="$(nmcli -g GENERAL.CONNECTION device show "$dev" 2>/dev/null | head -n1)"
+    keymgmt="$(nmcli -g 802-11-wireless-security.key-mgmt connection show "$conn" 2>/dev/null || true)"
+    if [[ "$keymgmt" != "wpa-psk" ]]; then
+        warn "Wi-Fi profile '$conn' is not WPA-PSK; skipping the seed"
+        return 0
+    fi
+    ssid="$(nmcli -s -g 802-11-wireless.ssid connection show "$conn" 2>/dev/null || true)"
+    psk="$(nmcli -s -g 802-11-wireless-security.psk connection show "$conn" 2>/dev/null || true)"
+    if [[ -z "$ssid" || -z "$psk" ]]; then
+        warn "Could not read the Wi-Fi secret for '$conn'; skipping the seed"
+        return 0
+    fi
+    start="$(sfdisk -d "$TARGET_DEV" 2>/dev/null \
+        | sed -n 's/.*img1 *: *start= *\([0-9]*\).*/\1/p')"
+    if [[ ! "$start" =~ ^[0-9]+$ ]]; then
+        warn "Could not locate the boot partition; skipping the seed"
+        return 0
+    fi
+    # A desktop may automount the new partitions; the loop mount below must be
+    # the only writer.
+    udevadm settle 2>/dev/null || true
+    while IFS= read -r mp; do
+        [[ -n "$mp" ]] && umount "$mp" 2>/dev/null || true
+    done < <(lsblk -lno MOUNTPOINT "$TARGET_DEV" 2>/dev/null)
+    mnt="$(mktemp -d)"
+    if ! loop="$(losetup -f --show -o $((start * 512)) "$TARGET_DEV" 2>/dev/null)"; then
+        warn "Could not attach a loop device; skipping the seed"
+        rmdir "$mnt"
+        return 0
+    fi
+    if mount -t vfat "$loop" "$mnt"; then
+        printf 'ssid="%s"\npsk="%s"\n' "$ssid" "$psk" > "$mnt/wpa_supplicant.conf"
+        sync
+        umount "$mnt"
+        ok "Wi-Fi credentials seeded for '$ssid'"
+        note "The Pi joins it on first boot and deletes the seed file after."
+    else
+        warn "Could not mount the boot partition; skipping the seed"
+    fi
+    rmdir "$mnt" 2>/dev/null || true
+    losetup -d "$loop" 2>/dev/null || true
+}
+
+if (( WIFI )); then
+    echo ""
+    info "Seeding the host's Wi-Fi credentials..."
+    seed_wifi
 fi
 
 echo ""

@@ -75,7 +75,7 @@ tools/sync-skel.sh           git checkout origin/master -- skel/
 tools/reassemble-image.sh    join split release assets and verify the .sha256
 tools/qmp.py                 QMP helper for headless desktop testing
 build.sh                     docker build + docker run of the image builder
-flash.sh                     SD/USB writer with checksum + read-back verification
+flash.sh                     SD/USB writer: checksum, read-back, Wi-Fi seed
 test.sh                      qemu-system-aarch64 -M virt smoke test
 setup.sh                     host prep (docker, optional qemu/mtools)
 docs/screenshots/            README gallery (desktop only)
@@ -492,7 +492,11 @@ internal and must never be used).
   before adding it (`https://archlinuxarm.org/packages/aarch64/<pkg>` returns
   404 when missing).
 - `flash.sh` must keep: root-disk exclusion, `.sha256` verification, the
-  `FLASH` confirmation, and read-back verification.
+  `FLASH` confirmation, read-back verification, and the Wi-Fi seed. The seed
+  must be written **after** read-back (it lands inside the hashed boot
+  partition), must never print the PSK, and must skip cleanly when `nmcli` is
+  missing, no Wi-Fi is active, the profile is not WPA-PSK, or `--no-wifi` is
+  passed.
 - `axyl-install` must keep every safety rule listed above.
 
 ---
