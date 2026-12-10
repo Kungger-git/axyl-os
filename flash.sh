@@ -205,7 +205,7 @@ seed_wifi() {
         return 0
     fi
     start="$(sfdisk -d "$TARGET_DEV" 2>/dev/null \
-        | sed -n 's/.*img1 *: *start= *\([0-9]*\).*/\1/p')"
+        | sed -n 's/.*start= *\([0-9][0-9]*\).*/\1/p' | head -n1)"
     if [[ ! "$start" =~ ^[0-9]+$ ]]; then
         warn "Could not locate the boot partition; skipping the seed"
         return 0
