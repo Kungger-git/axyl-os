@@ -129,12 +129,16 @@ jobs:
           # The firmware partition must carry the whole stock boot chain.
           for f in config.txt cmdline.txt Image initramfs-linux.img \
                    start4.elf fixup4.dat overlays/vc4-kms-v3d.dtbo \
+                   overlays/axyl-waveshare35.dtbo \
                    bcm2711-rpi-4-b.dtb bcm2712-rpi-5-b.dtb; do
             mtype -i "$boot_fat" "::/$f" >/dev/null \
               || { echo "missing /$f on the boot partition"; exit 1; }
           done
           mtype -i "$boot_fat" ::/config.txt | grep -q '^arm_64bit=1$' \
             || { echo "config.txt lacks arm_64bit=1"; exit 1; }
+          mtype -i "$boot_fat" ::/config.txt \
+            | grep -q '^dtoverlay=axyl-waveshare35$' \
+            || { echo "config.txt does not enable the SPI panel"; exit 1; }
           mtype -i "$boot_fat" ::/cmdline.txt | grep -q 'root=PARTUUID=' \
             || { echo "cmdline.txt lacks root=PARTUUID="; exit 1; }
 
@@ -149,6 +153,16 @@ jobs:
             [[ -x "$root/usr/local/bin/$b" ]] \
               || { echo "missing executable /usr/local/bin/$b"; exit 1; }
           done
+          [[ -x "$root/usr/local/bin/axyl-display-detect" ]] \
+            || { echo "missing executable /usr/local/bin/axyl-display-detect"; exit 1; }
+          [[ -f "$root/etc/systemd/system/axyl-display-detect.service" ]] \
+            || { echo "missing axyl-display-detect.service"; exit 1; }
+          [[ -L "$root/etc/systemd/system/getty.target.wants/getty@tty1.service" ]] \
+            || { echo "getty@tty1 is not enabled"; exit 1; }
+          [[ -L "$root/etc/systemd/system/graphical.target.wants/axyl-display-detect.service" ]] \
+            || { echo "axyl-display-detect is not enabled"; exit 1; }
+          [[ ! -e "$root/etc/systemd/system/display-manager.service" ]] \
+            || { echo "greetd is still enabled by default"; exit 1; }
           grep -q '^\[initial_session\]' "$root/etc/greetd/config.toml" \
             || { echo "greetd autologin missing"; exit 1; }
           # Without an fstab entry /boot never mounts, so config.txt edits and

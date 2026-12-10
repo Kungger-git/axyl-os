@@ -1,0 +1,59 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "brcm,bcm2711";
+
+    fragment@0 {
+        target-path = "/soc/spi@7e204000";
+        __overlay__ {
+            status = "okay";
+            pinctrl-names = "default";
+            pinctrl-0 = <&spi0_gpio7>;
+            dmas = <&dma 6>, <&dma 7>;
+            dma-names = "tx", "rx";
+            cs-gpios = <&gpio 8 1>, <&gpio 7 1>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            display@0 {
+                compatible = "ilitek,ili9486";
+                reg = <0>;
+                pinctrl-names = "default";
+                pinctrl-0 = <&panel_pins>;
+                spi-max-frequency = <16000000>;
+                txbuflen = <32768>;
+                rotate = <270>;
+                bgr;
+                fps = <30>;
+                buswidth = <8>;
+                regwidth = <16>;
+                dc-gpios = <&gpio 24 0>;
+                reset-gpios = <&gpio 25 1>;
+                init = <0x10000b0 0x00
+                        0x1000011
+                        0x20000ff
+                        0x100003a 0x55
+                        0x1000036 0x28
+                        0x10000c2 0x44
+                        0x10000c5 0x00 0x00 0x00 0x00
+                        0x10000e0 0x0f 0x1f 0x1c 0x0c 0x0f 0x08 0x48 0x98 0x37 0x0a 0x13 0x04 0x11 0x0d 0x00
+                        0x10000e1 0x0f 0x32 0x2e 0x0b 0x0d 0x05 0x47 0x75 0x37 0x06 0x10 0x03 0x24 0x20 0x00
+                        0x10000e2 0x0f 0x32 0x2e 0x0b 0x0d 0x05 0x47 0x75 0x37 0x06 0x10 0x03 0x24 0x20 0x00
+                        0x1000011
+                        0x1000029>;
+            };
+        };
+    };
+
+    fragment@1 {
+        target-path = "/soc/gpio@7e200000";
+        __overlay__ {
+            panel_pins: panel_pins {
+                brcm,pins = <17 24 25>;
+                brcm,function = <0 0 0>;
+                brcm,pull = <0 0 0>;
+            };
+        };
+    };
+};

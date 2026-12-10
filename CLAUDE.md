@@ -8,10 +8,11 @@ repository. Follow every rule here precisely and consistently.
 ## Project Overview
 
 **Axyl Linux for Raspberry Pi** is a dd-able 8 GiB `.img.xz` that boots straight
-into a **Hyprland / Wayland** desktop themed with the opencode dark palette
-(`#0a0a0a` background, `#fab283` accent), with greetd autologin, Waybar, Mako,
-Rofi, Foot, Chromium, and a Pi-native installer that writes the same system to
-an NVMe or USB SSD.
+into a **Hyprland / Wayland** desktop on HDMI/DSI themed with the opencode dark
+palette (`#0a0a0a` background, `#fab283` accent), with greetd autologin, Waybar,
+Mako, Rofi, Foot, Chromium, and a Pi-native installer that writes the same
+system to an NVMe or USB SSD. Without HDMI/DSI it falls back to a tty1 console
+on an attached 3.5" SPI panel.
 
 | Board | Status | Boot media |
 |---|---|---|
@@ -40,8 +41,9 @@ pi/
   mirrorlist                 ALARM mirrors for pacstrap and installed systems
   packages                   package set pacstrapped into the image
   packages.target            package set axyl-install pacstraps onto a new disk
-  boot/config.txt            firmware config: vc4 KMS, cma, PCIe on Pi 5
+  boot/config.txt            firmware config: vc4 KMS, SPI panel, cma, Pi 5 PCIe
   boot/cmdline.txt           root=PARTUUID template (build substitutes it)
+  boot/overlays/             axyl-waveshare35.dts/.dtbo (SPI console panel)
   customize_rootfs.sh        chroot hook, runs after pacstrap inside the image
   rootfs/                    overlay copied verbatim into the image root
     etc/
@@ -55,11 +57,13 @@ pi/
       systemd/zram-generator.conf
       systemd/system/axyl-growroot.service
       systemd/system/axyl-seed.service
+      systemd/system/axyl-display-detect.service
     usr/local/bin/
       axyl-install           Pi-native installer (NVMe/USB SSD)
       axyl-setup             post-install repair helper
       axyl-seed              apply /boot/wpa_supplicant.conf and custom.toml
       axyl-growroot          grow the root partition on first boot
+      axyl-display-detect    start greetd only when a KMS output is connected
       start-hyprland-session Wayland session entry point (greetd)
       chromium-wayland       Chromium with Ozone/Wayland flags
       axyl-game              GameMode + gamescope wrapper (skips MangoHud)
@@ -125,15 +129,16 @@ image and cannot be retried.
 5. `pacstrap -C pi/pacman.conf -K` the `pi/packages` list.
 6. Restores `pi/pacman.conf` and `pi/mirrorlist` over the package defaults.
 7. `cp -a skel/. → /etc/skel/`, then `cp -a pi/rootfs/. → /`.
-8. Installs the boot templates and `packages.target` into
+8. Installs the boot templates, the SPI overlay and `packages.target` into
    `/usr/local/share/axyl/`, then runs `pi/customize_rootfs.sh` under
    `arch-chroot` and deletes it.
-9. Writes `/boot/config.txt` and `cmdline.txt` with the root `PARTUUID`.
+9. Writes `/boot/config.txt` and `cmdline.txt` with the root `PARTUUID`, and
+   installs `/boot/overlays/axyl-waveshare35.dtbo`.
 10. Copies `/boot/dtbs/broadcom/*.dtb` to the boot-partition root, then fails
     the build if `Image`, `initramfs-linux.img`, `config.txt`, `cmdline.txt`,
-    `start4.elf`, `fixup4.dat`, `bcm2711-rpi-4-b.dtb` or
-    `overlays/vc4-kms-v3d.dtbo` are missing; warns if the Pi 5 device tree is
-    absent.
+    `start4.elf`, `fixup4.dat`, `bcm2711-rpi-4-b.dtb`,
+    `overlays/vc4-kms-v3d.dtbo` or `overlays/axyl-waveshare35.dtbo` are
+    missing; warns if the Pi 5 device tree is absent.
 11. `xz -T0` (level 6, `AXYL_XZ_LEVEL`), writes `.sha256` and the manifest.
 
 `trap cleanup EXIT` unmounts `/boot` and the root, detaches the loop device,
@@ -157,6 +162,10 @@ and removes the temporary work directory and raw image.
 - `config.txt` is shipped from `pi/boot/config.txt`; `cmdline.txt` is
   `root=PARTUUID=<p2 uuid> rootfstype=ext4 rootwait rw quiet zswap.enabled=0
   console=tty1`.
+- `axyl-waveshare35.dtbo` is built from `pi/boot/overlays/axyl-waveshare35.dts`
+  and enables the 3.5" ILI9486 panel as a legacy fbcon output on tty1. It
+  targets `/soc/spi@7e204000` by path and supplies `cs-gpios` because ALARM's
+  upstream DTB labels the controller `spi`, not `spi0`.
 - The boot chain is split across packages: `raspberrypi-bootloader` provides
   `bootcode.bin`/`start*.elf`/`fixup*.dat`, `raspberrypi-overlays` provides
   `overlays/*.dtbo` (including `vc4-kms-v3d.dtbo`), and `linux-aarch64`
@@ -184,12 +193,16 @@ dtparam=audio=on
 [pi5]
 dtparam=pciex1
 [all]
+dtoverlay=axyl-waveshare35
 ```
 
 - `kernel=Image` (not `kernel8.img`) matches the ALARM package layout.
 - `initramfs … followkernel` keeps the initramfs adjacent to the kernel.
 - `dtoverlay=vc4-kms-v3d` is required for Hyprland; there is no legacy
   (`fkms`) fallback.
+- `dtoverlay=axyl-waveshare35` binds `fb_ili9486` to SPI0 as `fb0` for the
+  tty1 console. Remove the line for an HDMI/DSI-only system. The panel is not
+  a KMS output, so Wayland cannot use it.
 - `[pi5] dtparam=pciex1` enables the PCIe connector for NVMe HATs.
 - Pi 5 has no analog audio jack; `dtparam=audio=on` is harmless there.
 
@@ -215,10 +228,10 @@ Runs inside an aarch64 chroot after `pacstrap`, before the image is sealed.
    --systohc` is allowed to fail: the Pi has no RTC.
 3. Hostname `axyl` and `/etc/hosts`.
 4. Branding: `install -Dm644 /etc/os-release /usr/lib/os-release`.
-5. `systemctl enable`: NetworkManager, greetd, getty@tty2, bluetooth,
-   systemd-timesyncd, fstrim.timer, earlyoom, `axyl-growroot`, `axyl-seed`,
-   `sshd`;
-   `disable NetworkManager-wait-online`; `set-default graphical.target`.
+5. `systemctl enable`: NetworkManager, getty@tty1, `axyl-display-detect`,
+   bluetooth, systemd-timesyncd, fstrim.timer, earlyoom, `axyl-growroot`,
+   `axyl-seed`, `sshd`; `disable NetworkManager-wait-online`, greetd and
+   getty@tty2; `set-default graphical.target`.
 6. Create the `greeter` group/user if the package did not.
 7. `groupadd -f` for wheel/audio/video/render/input/storage/optical/network,
    then `useradd -m -G … -s /bin/zsh axyl` (copies `/etc/skel`).
@@ -242,24 +255,26 @@ Every new executable must be added to the `chmod` loop **and** to
 ## Session Chain
 
 ```
-systemd → greetd (VT7)
-  └─ /usr/local/bin/start-hyprland-session          (user axyl)
-       ├─ XDG_RUNTIME_DIR: reuse /run/user/<uid>, else private mktemp dir
-       ├─ XDG_SESSION_TYPE=wayland, XDG_SESSION_DESKTOP/XDG_CURRENT_DESKTOP=Hyprland
-       ├─ QT_QPA_PLATFORM="wayland;xcb", QT_QPA_PLATFORMTHEME=qt6ct,
-       │  QT_STYLE_OVERRIDE=kvantum, MOZ_ENABLE_WAYLAND=1,
-       │  ELECTRON_OZONE_PLATFORM_HINT=auto
-       ├─ AXYL_PLATFORM=pi, AXYL_BROWSER=chromium-wayland, AXYL_PERF=1
-       ├─ WLR_NO_HARDWARE_CURSORS=1 (vc4 cursor planes under wlroots)
-       ├─ VM guard: WLR_RENDERER=pixman only when /dev/dri/renderD128 is absent
-       ├─ waits for /dev/dri/card* so vc4 is ready before Hyprland
-       ├─ runs ~/.config/theme/render.py
-       └─ exec dbus-run-session start-hyprland
-            └─ hyprland.lua requires conf/{monitors,env,autostart,appearance,
-               input,misc,keybinds,rules}
-                 └─ autostart on "hyprland.start": start-audio.sh, waybar, mako,
-                    hypridle, wl-paste --watch cliphist store,
-                    polkit-gnome authentication agent
+systemd → getty@tty1 (text console on the SPI panel)
+systemd → axyl-display-detect (graphical.target)
+  └─ greetd (VT7), only when a DRM connector reports "connected"
+       └─ /usr/local/bin/start-hyprland-session       (user axyl)
+            ├─ XDG_RUNTIME_DIR: reuse /run/user/<uid>, else private mktemp dir
+            ├─ XDG_SESSION_TYPE=wayland, XDG_SESSION_DESKTOP/XDG_CURRENT_DESKTOP=Hyprland
+            ├─ QT_QPA_PLATFORM="wayland;xcb", QT_QPA_PLATFORMTHEME=qt6ct,
+            │  QT_STYLE_OVERRIDE=kvantum, MOZ_ENABLE_WAYLAND=1,
+            │  ELECTRON_OZONE_PLATFORM_HINT=auto
+            ├─ AXYL_PLATFORM=pi, AXYL_BROWSER=chromium-wayland, AXYL_PERF=1
+            ├─ WLR_NO_HARDWARE_CURSORS=1 (vc4 cursor planes under wlroots)
+            ├─ VM guard: WLR_RENDERER=pixman only when /dev/dri/renderD128 is absent
+            ├─ waits for /dev/dri/card* so vc4 is ready before Hyprland
+            ├─ runs ~/.config/theme/render.py
+            └─ exec dbus-run-session start-hyprland
+                 └─ hyprland.lua requires conf/{monitors,env,autostart,appearance,
+                    input,misc,keybinds,rules}
+                      └─ autostart on "hyprland.start": start-audio.sh, waybar, mako,
+                         hypridle, wl-paste --watch cliphist store,
+                         polkit-gnome authentication agent
 ```
 
 - `AXYL_BROWSER` is read by `skel/.config/hypr/conf/variables.lua`; `AXYL_PERF`
@@ -267,6 +282,10 @@ systemd → greetd (VT7)
   reason `skel/` works unchanged on both platforms — do not remove them.
 - `greetd/config.toml` keeps `[initial_session]` (autologin) in the image.
   `axyl-install` and `axyl-setup` write the same file **without** it.
+- `greetd` is **not** enabled. `axyl-display-detect` starts it only when a
+  `/sys/class/drm/card*-*/status` reports `connected`; otherwise the
+  `getty@tty1` prompt stays on the SPI panel. greetd's
+  `Conflicts=getty@tty1.service` replaces that getty with the desktop.
 - There is no `startx`, no `.xinitrc`, and no X11 session.
 
 ---
@@ -289,6 +308,12 @@ systemd → greetd (VT7)
 - `/boot/custom.toml` (Raspberry Pi Imager) → `[wifi]` and `[system] hostname`,
   parsed with `python` + `tomllib` and passed through `shlex.quote`;
 - both files are deleted after a successful apply.
+
+`axyl-display-detect.service` (graphical.target) polls
+`/sys/class/drm/card*-*/status` for up to 10 s. If any connector is
+`connected`, it starts `greetd`; otherwise it exits and leaves the tty1 getty
+on the SPI panel. HDMI hot-plug after boot does not start the desktop — reboot
+or `sudo systemctl start greetd`.
 
 ---
 
@@ -315,14 +340,16 @@ Flow: `wait_network` → `validate_disk`/`choose_disk` → `confirm_erase` (typi
 `ERASE`) → `partition_disk` (MBR, 512 MiB FAT32 `AXYLBOOT`, ext4 `AXYLROOT`,
 mount `/mnt` + `/mnt/boot`) → `install_packages` (`pacstrap -K`, retry without
 `-K`, `genfstab -U`, `noatime`, `fmask=0077,dmask=0077`) → `copy_payload`
-(skel, session wrapper, Chromium wrapper, axyl-setup, axyl-game, os-release,
-variant, pacman.conf, mirrorlist, hook, mkinitcpio.conf, boot templates,
-zram/sysctl, greeter-only greetd config, hostname/hosts/locale) →
+(skel, session wrapper, Chromium wrapper, axyl-setup, axyl-game,
+axyl-display-detect, its systemd unit, os-release, variant, pacman.conf,
+mirrorlist, hook, mkinitcpio.conf, boot templates, SPI overlay, zram/sysctl,
+greeter-only greetd config, hostname/hosts/locale) →
 `configure_system` (groups, greeter user, useradd, chpasswd, lock root, wheel
 sudo, timezone, locale-gen, xdg dirs, theme render, fc-cache, services,
 `set-default graphical.target`) → `install_initramfs` (`mkinitcpio -P`) →
-`write_boot_config` (DTBs at the boot root, config.txt + cmdline.txt with the
-new `PARTUUID`, Pi 5 device-tree warning) → unmount.
+`write_boot_config` (DTBs at the boot root, `/boot/overlays/axyl-waveshare35.dtbo`,
+config.txt + cmdline.txt with the new `PARTUUID`, Pi 5 device-tree warning) →
+unmount.
 
 The installer never touches the running SD system, installs no bootloader, and
 does not keep passwordless sudo on the target.
@@ -483,7 +510,13 @@ Run mentally after every edit session:
 - `pi/rootfs/etc/mkinitcpio.conf` lists every storage module the installer can
   target and no `archiso*` hook.
 - `pi/boot/config.txt` keeps `arm_64bit=1`, `kernel=Image`,
-  `dtoverlay=vc4-kms-v3d`, and the `[pi5] dtparam=pciex1` block.
+  `dtoverlay=vc4-kms-v3d`, `dtoverlay=axyl-waveshare35`, and the
+  `[pi5] dtparam=pciex1` block.
+- `pi/boot/overlays/axyl-waveshare35.dtbo` matches its `.dts` source
+  (`dtc -@ -I dts -O dtb` after any edit) and is installed by both
+  `tools/build-pi-image.sh` and `axyl-install`/`axyl-setup`.
+- `getty@tty1` and `axyl-display-detect` are enabled; `greetd` and
+  `getty@tty2` are not.
 - `/etc/fstab` mounts both the root and the `AXYLBOOT` partition at `/boot`;
   without the second entry `config.txt` lives only on the FAT partition and is
   invisible to the running system.
@@ -511,7 +544,8 @@ Run mentally after every edit session:
 | Firmware boots but no kernel output | Board DTB missing from the boot-partition root | `linux-aarch64` keeps DTBs in `/boot/dtbs/broadcom`; copy them to `/boot/` |
 | No DRM device / Hyprland uses pixman | `vc4-kms-v3d.dtbo` missing | `raspberrypi-overlays` must be installed; check `/boot/overlays/vc4-kms-v3d.dtbo` |
 | `dtoverlay=`/`dtparam=` in `config.txt` silently do nothing | ALARM ships the upstream device trees, whose labels differ from Raspberry Pi's (`spi` instead of `spi0`, no `mmcnr`/`wifi`/`i2c_arm`), so the firmware cannot resolve the overlay's `target = <&spi0>` and skips it | Reference a label that exists (`gpio`, `dma`, `pcie0`) or write the overlay with `target-path`; check the result in `/proc/device-tree` |
-| 3.5" SPI panel (Waveshare/ILI9486) stays blank | fbtft produces a legacy framebuffer, never a KMS output; `bcm2835_spi_setup()` defers forever unless the SPI node has `cs-gpios`; a wrong DC pin (24 vs 25) or fbtft's default init leaves it white | Console only: overlay with `cs-gpios = <&gpio 8 1>, <&gpio 7 1>`, `dmas`, `pinctrl-0 = <&spi0_gpio7>`, a `display@0` child with the board's DC/RESET pins and `MADCTL 0x36`; `rotate = <270>` gives an upright 480x320 surface; Wayland needs HDMI or DSI |
+| 3.5" SPI panel (Waveshare/ILI9486) stays blank or white | The overlay did not apply (ALARM's DTB labels the controller `spi`), the board uses different DC/RESET pins, the SPI node lacks `cs-gpios`, or the init sequence is fbtft's default | Check `/proc/fb` for `fb_ili9486` and `virtual_size` `480,320`; the shipped `axyl-waveshare35` overlay fixes the label, `cs-gpios`, DC 24/RESET 25 and the `0x36 0x28` init |
+| `OF: Read of boolean property 'bgr' with a value` | fbtft treats `bgr` as boolean, so `bgr = <0>` still enables it and logs the warning | Use the valueless `bgr;` property in the overlay |
 | Pi 5 hangs after firmware | Board DTB or overlay missing from the boot partition | Check the build warning; copy `/boot/dtbs/broadcom/*.dtb` to `/boot/` and install `raspberrypi-overlays` |
 | Pi 5 does not see NVMe | PCIe disabled | `dtparam=pciex1` in `config.txt`, verify with `lspci` |
 | Card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then touch the marker |
@@ -525,7 +559,7 @@ Run mentally after every edit session:
 | Colours/layout revert after re-login | Generated files | Change `palette.json`/`designs.json`, run `render.py` |
 | Gaps, rounding or blur stop applying | `conf/design.lua` missing | Run `render.py` |
 | Black screen / no cursor | vc4 cursor planes | `WLR_NO_HARDWARE_CURSORS=1` is set in the session |
-| Boots to the text greeter instead of Hyprland | greetd raced the vc4 DRM node | the wrapper waits for `/dev/dri/card*`; check `/dev/dri/` and `journalctl -u greetd` |
+| Boots to the tty1 console instead of Hyprland | No HDMI/DSI connector reported `connected`, so `axyl-display-detect` kept the console on the SPI panel | Attach HDMI/DSI and reboot, or `sudo systemctl start greetd`; check `cat /sys/class/drm/card*-*/status` |
 | Bar missing after switching to `violet` | the dock is bottom-anchored | expected; `themes.py set ember` |
 | `hyprctl keyword …` returns "unknown request" | Lua config on Hyprland 0.5x | `hyprctl eval "hl.config({...})"` |
 | No sound | Wrong sink / Pi 5 has no analog jack | `wpctl status`, `pavucontrol`, HDMI audio |

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# An SPI panel is a legacy framebuffer, not a KMS connector, so Hyprland can
+# only use a real output. Start the desktop when HDMI or DSI is attached;
+# otherwise leave the tty1 getty on the panel.
+for _ in {1..50}; do
+    for status in /sys/class/drm/card*-*/status; do
+        [[ -e "$status" ]] || continue
+        if [[ "$(cat "$status")" == connected ]]; then
+            systemctl start --no-block greetd.service
+            exit 0
+        fi
+    done
+    sleep 0.2
+done

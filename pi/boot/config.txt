@@ -15,3 +15,4 @@ dtparam=audio=on
 dtparam=pciex1
 
 [all]
+dtoverlay=axyl-waveshare35

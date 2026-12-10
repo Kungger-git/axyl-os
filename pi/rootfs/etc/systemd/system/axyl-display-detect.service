@@ -1,0 +1,11 @@
+[Unit]
+Description=Start Hyprland when a KMS display is connected
+After=getty@tty1.service
+Wants=getty@tty1.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/axyl-display-detect
+
+[Install]
+WantedBy=graphical.target

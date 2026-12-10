@@ -90,13 +90,15 @@ xz -dc axyl-pi-1.2.3-aarch64.img.xz \
 
 ## First boot
 
-1. Insert the card, connect HDMI and a keyboard, and power on.
+1. Insert the card and power on. A 3.5" SPI panel shows the tty1 console;
+   Hyprland still needs HDMI or DSI.
 2. `axyl-growroot` expands the root partition and filesystem to the card's
    full size (once, before the desktop starts).
-3. greetd autologins as `axyl` and Hyprland starts. **User `axyl` / password
-   `axyl`**, passwordless sudo. The root account is locked; use `sudo -i`.
-   The session wrapper waits for the vc4 KMS device before launching
-   Hyprland, so a late driver probe does not drop the boot to a text greeter.
+3. With an HDMI/DSI display connected, `axyl-display-detect` starts greetd,
+   which autologins as `axyl` and launches Hyprland. Without one, the tty1
+   login prompt stays on the SPI panel. **User `axyl` / password `axyl`**,
+   passwordless sudo. The root account is locked; use `sudo -i`. The session
+   wrapper waits for the vc4 KMS device before launching Hyprland.
 4. `sshd` is enabled, so the Pi is reachable without a monitor:
    `ssh axyl@<pi-ip>` (hostname `axyl`; there is no mDNS responder in the
    image), password `axyl`.
@@ -276,13 +278,15 @@ pi/
   mirrorlist           ALARM mirrors for the image and installed systems
   packages             package set pacstrapped into the image
   packages.target      package set axyl-install pacstraps onto a new disk
-  boot/config.txt      firmware configuration (vc4 KMS, PCIe on Pi 5)
+  boot/config.txt      firmware configuration (vc4 KMS, SPI console, Pi 5 PCIe)
   boot/cmdline.txt     root=PARTUUID template
+  boot/overlays/       axyl-waveshare35.dts/.dtbo (ILI9486 console panel)
   customize_rootfs.sh  chroot hook: locale, user, services, initramfs
   rootfs/              overlay copied into the image root
     etc/               os-release, greetd autologin, mkinitcpio, zram, systemd units
     usr/local/bin/     axyl-install, axyl-setup, axyl-seed, axyl-growroot,
-                       start-hyprland-session, chromium-wayland, axyl-game
+                       axyl-display-detect, start-hyprland-session,
+                       chromium-wayland, axyl-game
 skel/                  shared desktop configuration, synced from master
 docker/Dockerfile.pi   aarch64 builder root filesystem
 tools/build-pi-image.sh  image assembly (runs inside the builder)
@@ -312,7 +316,7 @@ Platform differences come from environment hooks that already exist on master:
 image structure (MBR, firmware files, `os-release`, installed binaries,
 greetd autologin), splits it into 1900 MiB parts, and publishes a GitHub
 release for tags matching `pi-v*`. Hosted runners have no `/dev/kvm` and no Pi
-firmware emulation, so CI cannot boot the desktop.
+firmware emulation, so CI cannot boot the desktop or exercise the SPI panel.
 
 ---
 
@@ -342,8 +346,8 @@ firmware emulation, so CI cannot boot the desktop.
 | `root` | locked | `sudo -i` |
 
 `axyl-setup` (installed systems) re-applies the greeter-only greetd config,
-enables services, and re-renders the theme. The installer does **not** keep
-passwordless sudo on the target.
+installs the SPI overlay, enables the tty1 console fallback, and re-renders the
+theme. The installer does **not** keep passwordless sudo on the target.
 
 ## Troubleshooting
 
@@ -352,12 +356,13 @@ passwordless sudo on the target.
 | Rainbow screen / no HDMI output | Firmware did not find `config.txt` or `Image` | Check the FAT partition; the build verifies both files |
 | Firmware boots but there is no kernel output | Board DTB missing from the boot-partition root | `ls /boot/bcm271*-*.dtb`; the build copies them from `/boot/dtbs/broadcom` |
 | `dtoverlay=`/`dtparam=` lines are ignored | The firmware resolves overlay targets through the base DTB's labels, and ALARM ships upstream trees (`spi` rather than `spi0`) | Use labels that exist or an overlay with `target-path`; verify in `/proc/device-tree` |
-| 3.5" SPI LCD stays blank | fbtft is a plain framebuffer, not a KMS output, and the SPI node needs `cs-gpios`; a wrong DC pin or the default init sequence also leaves the panel white | Console only: overlay with `cs-gpios`, the board's DC/RESET pins and its `MADCTL` init (see *SPI display console*); Wayland needs HDMI or DSI |
+| 3.5" SPI LCD stays blank | A blank panel means the overlay did not apply, the board uses different DC/RESET pins, or the SPI node lacks `cs-gpios` | `ls /proc/fb` must show `fb_ili9486` and `virtual_size` must be `480,320`; see *SPI display console*; Wayland needs HDMI or DSI |
 | No DRM device / Hyprland falls back to pixman | `vc4-kms-v3d.dtbo` missing | Install `raspberrypi-overlays`; `ls /boot/overlays/vc4-kms-v3d.dtbo` |
-| Boots to the text greeter instead of Hyprland | greetd started before vc4 published a DRM node, or Hyprland exited | The session wrapper waits for `/dev/dri/card*`; check `journalctl -u greetd` and `/dev/dri/` |
+| Boots to the tty1 console instead of Hyprland | No HDMI/DSI connector is connected, so `axyl-display-detect` keeps the console on the SPI panel | Attach HDMI/DSI, or start `greetd` manually; the SPI panel cannot carry Wayland |
 | Kernel panic `VFS: Unable to mount root fs` | Root `PARTUUID` mismatch or missing storage module | Re-flash; the initramfs includes `sdhci`, `nvme`, `xhci_pci`, `usb_storage` |
 | Desktop starts but the card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then `sudo touch /var/lib/axyl/grown` |
 | Wi-Fi menu lists nothing | NetworkManager not running or the interface is rfkill-blocked | `sudo systemctl status NetworkManager`, `rfkill list` |
+| Wi-Fi associates but LAN/internet fails while Ethernet is also connected | Both interfaces are on the same subnet, so the wired route wins and replies leave on the wrong interface | Unplug Ethernet (Wi-Fi takes over), or raise the wired profile's route metric |
 | No sound | Wrong PipeWire sink | `wpctl status`, `pavucontrol`; Pi 5 has no analog jack |
 | Blur and animations are off | `AXYL_PERF=1` in the session | `hypr-effects full` |
 | Edits to `~/.config/hypr/*.conf` do nothing | Hyprland loads `hyprland.lua` | Edit `conf/*.lua` |
@@ -367,88 +372,31 @@ passwordless sudo on the target.
 
 ### SPI display console
 
-The desktop needs a KMS output, so an SPI panel (Waveshare 3.5" and similar
-ILI9486 boards) can only carry the text console through the staging `fbtft`
-driver. The Raspberry Pi firmware overlay for it cannot be used as-is: it
-targets `&spi0`, and ALARM's upstream device tree labels that controller
-`spi`, so the overlay is skipped without an error.
+The image ships `axyl-waveshare35.dtbo` (source:
+`pi/boot/overlays/axyl-waveshare35.dts`) and enables it in `config.txt` with
+`dtoverlay=axyl-waveshare35`. It targets the SPI controller by path because
+ALARM's upstream device tree labels it `spi`, not the `spi0` the Raspberry Pi
+`piscreen` overlay expects; the stock overlay is skipped without an error.
 
-Ship a small overlay that targets the node by path instead, and give the SPI
-controller the chip selects (without `cs-gpios` the bcm2835 driver falls back
-to a GPIO lookup pinned to the `pinctrl-bcm2835` label and never probes):
+fbtft is a legacy framebuffer, not a KMS output, so the panel can only carry
+the text console; Hyprland needs HDMI or DSI. `axyl-display-detect.service`
+starts greetd only when a DRM connector reports `connected`. Otherwise it
+leaves the `getty@tty1` login prompt on the panel. `quiet` stays in
+`cmdline.txt`, so the panel settles on the prompt instead of boot noise.
 
-```dts
-/dts-v1/;
-/plugin/;
-/ {
-    compatible = "brcm,bcm2711";
+The overlay matches the Waveshare 3.5" A / "3.5 Inch RPi Display" (XPT2046
+touch): **DC = GPIO24, RESET = GPIO25**, `rotate = <270>`, `regwidth = <16>`,
+and the panel's `0xB0` / `MADCTL 0x28` init sequence. Removing
+`dtoverlay=axyl-waveshare35` from `config.txt` disables the panel for a
+HDMI/DSI-only system.
 
-    fragment@0 {
-        target-path = "/soc/spi@7e204000";
-        __overlay__ {
-            status = "okay";
-            pinctrl-names = "default";
-            pinctrl-0 = <&spi0_gpio7>;
-            dmas = <&dma 6>, <&dma 7>;
-            dma-names = "tx", "rx";
-            cs-gpios = <&gpio 8 1>, <&gpio 7 1>;
-            #address-cells = <1>;
-            #size-cells = <0>;
+If the panel stays blank ("backlight on, white screen"), the usual causes are
+a different board wiring (the 3.2" boards use DC 25 / RESET 27), a missing
+`cs-gpios` on the SPI node, or control pins left in their firmware alt
+function. Rebuild the overlay from the shipped source with:
 
-            display@0 {
-                compatible = "ilitek,ili9486";
-                reg = <0>;
-                pinctrl-names = "default";
-                pinctrl-0 = <&panel_pins>;
-                spi-max-frequency = <16000000>;
-                txbuflen = <32768>;
-                rotate = <270>;
-                bgr = <0>;
-                fps = <30>;
-                buswidth = <8>;
-                regwidth = <16>;
-                dc-gpios = <&gpio 24 0>;
-                reset-gpios = <&gpio 25 1>;
-                init = <0x10000b0 0x00
-                        0x1000011
-                        0x20000ff
-                        0x100003a 0x55
-                        0x1000036 0x28
-                        /* ... gamma E0/E1/E2, then 0x36 0x28, 0x11, 0x29 ... */>;
-            };
-        };
-    };
+    dtc -@ -I dts -O dtb -o axyl-waveshare35.dtbo axyl-waveshare35.dts
 
-    fragment@1 {
-        target-path = "/soc/gpio@7e200000";
-        __overlay__ {
-            panel_pins: panel_pins {
-                brcm,pins = <17 24 25>;
-                brcm,function = <0 0 0>;
-                brcm,pull = <0 0 0>;
-            };
-        };
-    };
-};
-```
-
-Three details are easy to get wrong and all produce "backlight on, white
-screen" — the panel receiving valid SPI but decoding nothing:
-
-- **Pins vary by board.** The Waveshare 3.5" A / "3.5 Inch RPi Display"
-  (XPT2046 touch) uses **DC = GPIO24, RESET = GPIO25**; the 3.2" boards use
-  DC 25 / RESET 27. A wrong DC leaves every command byte on the data line.
-- **The init sequence is not fbtft's default.** These panels need `0xB0`
-  before sleep-out and `MADCTL 0x36 0x28`, plus `regwidth = <16>`.
-- **The control pins must be muxed as GPIO.** Add the `panel_pins` group, or
-  the pins keep whatever alt function the firmware left them in.
-- **Rotation is not the usual 0/90.** With `MADCTL 0x28` the controller already
-  scans landscape, so `rotate = <0>` renders transposed (`320,480` in
-  `/sys/class/graphics/fb0/virtual_size`, console `40x30`). `rotate = <270>`
-  gives the upright `480,320` surface (`60x40`). Check `virtual_size` rather
-  than guessing.
-
-Build it with `dtc -@ -I dts -O dtb`, drop the result in `/boot/overlays/`,
-enable it in `config.txt` with `dtoverlay=<name>`, and keep `console=tty1` in
-`cmdline.txt`; `/boot` must be mounted (the build writes that fstab entry).
+Check `/sys/class/graphics/fb0/virtual_size` (expect `480,320`) and
+`/proc/fb` (expect `fb_ili9486`) after boot.
 

@@ -22,14 +22,20 @@ command = "agreety --cmd /usr/local/bin/start-hyprland-session"
 user = "greeter"
 EOF
 
-for svc in NetworkManager greetd bluetooth systemd-timesyncd getty@tty2 \
-           fstrim.timer earlyoom.service sshd.service; do
+for svc in NetworkManager getty@tty1 axyl-display-detect bluetooth \
+           systemd-timesyncd fstrim.timer earlyoom.service sshd.service; do
     if systemctl cat "$svc" &>/dev/null; then
         systemctl enable "$svc"
     fi
 done
-systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
+systemctl disable NetworkManager-wait-online.service greetd.service \
+    getty@tty2.service 2>/dev/null || true
 systemctl set-default graphical.target
+
+if [[ -f /usr/local/share/axyl/axyl-waveshare35.dtbo ]]; then
+    install -Dm644 /usr/local/share/axyl/axyl-waveshare35.dtbo \
+        /boot/overlays/axyl-waveshare35.dtbo
+fi
 
 sudo -u "$REALUSER" xdg-user-dirs-update
 if [[ -x "/home/$REALUSER/.config/theme/render.py" ]]; then

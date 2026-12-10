@@ -279,6 +279,15 @@ copy_payload() {
     install -Dm755 /usr/local/bin/chromium-wayland /mnt/usr/local/bin/chromium-wayland
     install -Dm755 /usr/local/bin/axyl-setup /mnt/usr/local/bin/axyl-setup
     install -Dm755 /usr/local/bin/axyl-game /mnt/usr/local/bin/axyl-game
+    if [[ -f /usr/local/bin/axyl-display-detect \
+          && -f /etc/systemd/system/axyl-display-detect.service ]]; then
+        install -Dm755 /usr/local/bin/axyl-display-detect \
+            /mnt/usr/local/bin/axyl-display-detect
+        install -Dm644 /etc/systemd/system/axyl-display-detect.service \
+            /mnt/etc/systemd/system/axyl-display-detect.service
+    else
+        warn "axyl-display-detect missing; greetd stays disabled on the target"
+    fi
 
     rm -f /mnt/etc/os-release
     install -Dm644 /etc/os-release /mnt/etc/os-release
@@ -296,6 +305,10 @@ copy_payload() {
     install -Dm644 "$CONFIG_TEMPLATE" /mnt/usr/local/share/axyl/config.txt
     install -Dm644 "$CMDLINE_TEMPLATE" /mnt/usr/local/share/axyl/cmdline.txt
     install -Dm644 "$PKG_LIST" /mnt/usr/local/share/axyl/packages.target
+    if [[ -f /usr/local/share/axyl/axyl-waveshare35.dtbo ]]; then
+        install -Dm644 /usr/local/share/axyl/axyl-waveshare35.dtbo \
+            /mnt/usr/local/share/axyl/axyl-waveshare35.dtbo
+    fi
 
     install -Dm644 /etc/sysctl.d/99-zram.conf /mnt/etc/sysctl.d/99-zram.conf
     install -Dm644 /etc/systemd/zram-generator.conf \
@@ -360,9 +373,13 @@ configure_system() {
     run_arch_chroot /mnt fc-cache -f >/dev/null 2>&1 || true
 
     run_arch_chroot /mnt systemctl enable \
-        NetworkManager.service greetd.service bluetooth.service getty@tty2.service \
+        NetworkManager.service getty@tty1.service bluetooth.service \
         systemd-timesyncd.service fstrim.timer earlyoom.service sshd.service
-    run_arch_chroot /mnt systemctl disable NetworkManager-wait-online.service || true
+    if [[ -f /mnt/etc/systemd/system/axyl-display-detect.service ]]; then
+        run_arch_chroot /mnt systemctl enable axyl-display-detect.service
+    fi
+    run_arch_chroot /mnt systemctl disable NetworkManager-wait-online.service \
+        greetd.service getty@tty2.service || true
     run_arch_chroot /mnt systemctl set-default graphical.target
     ok "System configured"
 }
@@ -389,6 +406,12 @@ write_boot_config() {
         || die "Missing Broadcom device trees on the new /boot"
 
     install -Dm644 "$CONFIG_TEMPLATE" /mnt/boot/config.txt
+    if [[ -f /usr/local/share/axyl/axyl-waveshare35.dtbo ]]; then
+        install -Dm644 /usr/local/share/axyl/axyl-waveshare35.dtbo \
+            /mnt/boot/overlays/axyl-waveshare35.dtbo
+    else
+        warn "Missing /usr/local/share/axyl/axyl-waveshare35.dtbo (SPI panel)"
+    fi
     sed "s/@PARTUUID@/$partuuid/" "$CMDLINE_TEMPLATE" > /mnt/boot/cmdline.txt
     chmod 0644 /mnt/boot/cmdline.txt
 

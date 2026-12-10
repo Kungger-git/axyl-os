@@ -33,10 +33,12 @@ grep -qx 'IMAGE_ID=axyl-pi' /usr/lib/os-release \
     || { echo "os-release branding missing" >&2; exit 1; }
 
 # ── Services ─────────────────────────────────────────────────────────────────
-systemctl enable NetworkManager.service greetd.service getty@tty2.service \
-    bluetooth.service systemd-timesyncd.service fstrim.timer \
-    earlyoom.service axyl-growroot.service axyl-seed.service sshd.service
-systemctl disable NetworkManager-wait-online.service || true
+systemctl enable NetworkManager.service getty@tty1.service \
+    axyl-display-detect.service bluetooth.service systemd-timesyncd.service \
+    fstrim.timer earlyoom.service axyl-growroot.service axyl-seed.service \
+    sshd.service
+systemctl disable NetworkManager-wait-online.service greetd.service \
+    getty@tty2.service || true
 systemctl set-default graphical.target
 
 # greetd needs its runtime user even when the package does not create it.
@@ -77,6 +79,7 @@ for f in \
     /usr/local/bin/axyl-setup \
     /usr/local/bin/axyl-game \
     /usr/local/bin/axyl-growroot \
+    /usr/local/bin/axyl-display-detect \
     /usr/local/bin/axyl-seed \
     /etc/skel/.local/bin/bt-default-sink.sh \
     /etc/skel/.local/bin/waybar-battery \

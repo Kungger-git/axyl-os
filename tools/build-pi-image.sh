@@ -146,6 +146,8 @@ chown -R root:root "$ROOT/etc" "$ROOT/usr/local"
 install -Dm644 "$SRC/pi/boot/config.txt" "$ROOT/usr/local/share/axyl/config.txt"
 install -Dm644 "$SRC/pi/boot/cmdline.txt" "$ROOT/usr/local/share/axyl/cmdline.txt"
 install -Dm644 "$SRC/pi/packages.target" "$ROOT/usr/local/share/axyl/packages.target"
+install -Dm644 "$SRC/pi/boot/overlays/axyl-waveshare35.dtbo" \
+    "$ROOT/usr/local/share/axyl/axyl-waveshare35.dtbo"
 
 install -Dm755 "$SRC/pi/customize_rootfs.sh" "$ROOT/root/customize_rootfs.sh"
 info "Configuring the image (locale, user, services, initramfs)"
@@ -168,6 +170,8 @@ PARTUUID=$BOOT_PARTUUID /boot vfat rw,fmask=0077,dmask=0077 0 2
 EOF
 chmod 0644 "$ROOT/etc/fstab"
 install -Dm644 "$SRC/pi/boot/config.txt" "$ROOT/boot/config.txt"
+install -Dm644 "$SRC/pi/boot/overlays/axyl-waveshare35.dtbo" \
+    "$ROOT/boot/overlays/axyl-waveshare35.dtbo"
 sed "s/@PARTUUID@/$PARTUUID/" "$SRC/pi/boot/cmdline.txt" > "$ROOT/boot/cmdline.txt"
 chmod 0644 "$ROOT/boot/cmdline.txt"
 ok "Boot configuration written (PARTUUID $PARTUUID)"
@@ -179,6 +183,8 @@ for f in Image initramfs-linux.img config.txt cmdline.txt start4.elf fixup4.dat 
 done
 [[ -e "$ROOT/boot/overlays/vc4-kms-v3d.dtbo" ]] \
     || die "Missing the vc4-kms-v3d overlay (raspberrypi-overlays)"
+[[ -e "$ROOT/boot/overlays/axyl-waveshare35.dtbo" ]] \
+    || die "Missing the axyl-waveshare35 overlay"
 [[ -e "$ROOT/boot/bcm2712-rpi-5-b.dtb" ]] \
     || warn "Pi 5 device tree missing; Pi 5 will not boot"
 
