@@ -1,0 +1,699 @@
+#!/usr/bin/env python3
+"""Axyl Deck controller bridge for the Hyprland desktop.
+
+Steam Input turns the Deck controller into keyboard and mouse events through
+XTest. XTest only reaches X11 clients, so the D-pad, sticks and trackpads do
+nothing in native Wayland windows, Hyprland itself, Rofi or Waybar. Hyprland's
+portal also has no RemoteDesktop interface for Steam to use instead.
+
+This daemon reads the Deck controller's HID reports (the same stream Steam
+reads) and injects real uinput keyboard and mouse events. uinput sits at the
+kernel input layer, so every Wayland client receives them.
+
+    axyl-deck-input            run the bridge (started by Hyprland)
+    axyl-deck-input --check    show the detected devices and exit
+
+Mapping:
+    D-pad, left stick, right stick   arrow keys
+    Left trackpad, right trackpad    pointer motion
+    Trackpad press                   left click
+    A / B                            Enter / Escape
+    X / Y                            on-screen keyboard / Axyl Deck app
+    L1 / R1                          previous / next workspace
+    L2 / R2                          right / left click
+    Steam, Menu, View, Quick Access  left to Steam Input
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import os
+import select
+import signal
+import struct
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+STATE = HOME / ".local/state/axyl-deck"
+LOG = STATE / "input.log"
+LOCK = STATE / "input.lock"
+
+HID_NAME = "Valve Software Steam Deck Controller"
+HID_ID = ":00001205"
+REPORT_SIZE = 64
+REPORT_DECK_STATE = 9
+
+EV_SYN = 0
+EV_KEY = 1
+EV_REL = 2
+SYN_REPORT = 0
+
+REL_X = 0
+REL_Y = 1
+
+KEY_ESC = 1
+KEY_ENTER = 28
+KEY_K = 37
+KEY_LEFTSHIFT = 42
+KEY_Z = 44
+KEY_UP = 103
+KEY_PAGEUP = 104
+KEY_LEFT = 105
+KEY_RIGHT = 106
+KEY_DOWN = 108
+KEY_PAGEDOWN = 109
+KEY_LEFTMETA = 125
+
+BTN_LEFT = 272
+BTN_RIGHT = 273
+
+UI_SET_EVBIT = 0x40045564
+UI_SET_KEYBIT = 0x40045565
+UI_SET_RELBIT = 0x40045566
+UI_DEV_SETUP = 0x405c5503
+UI_DEV_CREATE = 0x5501
+UI_DEV_DESTROY = 0x5502
+
+INPUT_EVENT = struct.Struct("llHHi")  # 24 bytes on 64-bit Linux
+UINPUT_SETUP = struct.Struct("HHHH80sI")
+
+STICK_PRESS = 10000
+STICK_RELEASE = 7000
+PAD_SCALE = 0.011
+PAD_MAX_STEP = 24.0
+HYPR_POLL = 2.0
+HYPR_MISSES = 3
+OPEN_RETRY = 2.0
+LOG_MAX = 512 * 1024
+
+ARROWS = {
+    "up": KEY_UP,
+    "down": KEY_DOWN,
+    "left": KEY_LEFT,
+    "right": KEY_RIGHT,
+}
+
+_log_handle = None
+
+
+def log(message: str) -> None:
+    global _log_handle
+    line = "%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), message)
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        if _log_handle is None:
+            try:
+                if LOG.is_file() and LOG.stat().st_size > LOG_MAX:
+                    LOG.replace(LOG.with_suffix(".log.1"))
+            except OSError:
+                pass
+            _log_handle = open(LOG, "a", encoding="utf-8")
+        _log_handle.write(line)
+        _log_handle.flush()
+    except OSError:
+        sys.stderr.write(line)
+
+
+# ------------------------------------------------------------------- device ---
+def udev_properties(path: Path) -> dict[str, str]:
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    data = Path(
+        "/run/udev/data/c%d:%d" % (os.major(stat.st_rdev), os.minor(stat.st_rdev))
+    )
+    props: dict[str, str] = {}
+    try:
+        lines = data.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return props
+    for line in lines:
+        if line.startswith("E:") and "=" in line:
+            key, _, value = line[2:].partition("=")
+            props[key] = value
+    return props
+
+
+def sysfs_properties(sys_hidraw: Path) -> dict[str, str]:
+    props: dict[str, str] = {}
+    try:
+        lines = (sys_hidraw / "device/uevent").read_text(
+            encoding="utf-8", errors="replace"
+        ).splitlines()
+    except OSError:
+        return props
+    for line in lines:
+        if "=" in line:
+            key, _, value = line.partition("=")
+            props[key] = value
+    return props
+
+
+def find_controller() -> tuple[Path, dict[str, str]] | None:
+    """Return the Deck's gamepad hidraw node (USB interface 2).
+
+    The same controller also exposes emulated mouse and keyboard interfaces
+    (input0/input1). Only input2 carries the full gamepad report.
+    """
+    try:
+        nodes = sorted(Path("/sys/class/hidraw").glob("hidraw*"))
+    except OSError:
+        return None
+    for sys_hidraw in nodes:
+        props = sysfs_properties(sys_hidraw)
+        if props.get("HID_NAME") != HID_NAME:
+            continue
+        if not props.get("HID_ID", "").endswith(HID_ID):
+            continue
+        if not props.get("HID_PHYS", "").endswith("/input2"):
+            continue
+        path = Path("/dev") / sys_hidraw.name
+        if not path.exists():
+            continue
+        return path, props
+    return None
+
+
+def describe(path: Path, props: dict[str, str]) -> str:
+    return "%s (%s; %s)" % (
+        path,
+        props.get("HID_NAME") or "Steam Deck Controller",
+        props.get("HID_PHYS") or "?",
+    )
+
+
+# --------------------------------------------------------------- hyprland ---
+def hypr_socket() -> Path | None:
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    signature = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if signature:
+        socket = Path(runtime) / "hypr" / signature / ".socket.sock"
+        if socket.exists():
+            return socket
+    try:
+        instances = [
+            entry
+            for entry in (Path(runtime) / "hypr").iterdir()
+            if (entry / ".socket.sock").exists()
+        ]
+    except OSError:
+        return None
+    if not instances:
+        return None
+    newest = max(instances, key=lambda entry: (entry / ".socket.sock").stat().st_mtime)
+    os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = newest.name
+    return newest / ".socket.sock"
+
+
+class HyprWatch:
+    def __init__(self) -> None:
+        self.misses = 0
+
+    def alive(self) -> bool:
+        if hypr_socket() is not None:
+            self.misses = 0
+            return True
+        self.misses += 1
+        if self.misses >= HYPR_MISSES:
+            log("Hyprland event socket is gone; exiting")
+            return False
+        return True
+
+
+# ------------------------------------------------------------------ uinput ---
+class UinputDevice:
+    def __init__(self, name: str, product: int, keys=(), rels=()) -> None:
+        self.fd = os.open(
+            "/dev/uinput", os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC
+        )
+        try:
+            setup = UINPUT_SETUP.pack(
+                3, 0x1209, product, 1, name.encode("utf-8")[:79], 0
+            )
+            fcntl.ioctl(self.fd, UI_DEV_SETUP, setup)
+            if keys:
+                fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+                for code in keys:
+                    fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
+            if rels:
+                fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_REL)
+                for code in rels:
+                    fcntl.ioctl(self.fd, UI_SET_RELBIT, code)
+            fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        except OSError:
+            os.close(self.fd)
+            raise
+
+    def emit(self, event_type: int, code: int, value: int) -> None:
+        os.write(self.fd, INPUT_EVENT.pack(0, 0, event_type, code, value))
+
+    def sync(self) -> None:
+        self.emit(EV_SYN, SYN_REPORT, 0)
+
+    def close(self) -> None:
+        try:
+            fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+        except OSError:
+            pass
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+class Keyboard(UinputDevice):
+    def __init__(self) -> None:
+        super().__init__(
+            "Axyl Deck Keyboard",
+            0x0001,
+            keys=(
+                KEY_ESC,
+                KEY_ENTER,
+                KEY_K,
+                KEY_LEFTSHIFT,
+                KEY_Z,
+                KEY_UP,
+                KEY_PAGEUP,
+                KEY_LEFT,
+                KEY_RIGHT,
+                KEY_DOWN,
+                KEY_PAGEDOWN,
+                KEY_LEFTMETA,
+            ),
+        )
+
+    def key(self, code: int, down: int) -> None:
+        self.emit(EV_KEY, code, down)
+
+    def tap(self, code: int) -> None:
+        self.key(code, 1)
+        self.sync()
+        self.key(code, 0)
+        self.sync()
+
+    def combo(self, codes: tuple[int, ...]) -> None:
+        for code in codes:
+            self.key(code, 1)
+        self.sync()
+        for code in reversed(codes):
+            self.key(code, 0)
+        self.sync()
+
+
+class Mouse(UinputDevice):
+    def __init__(self) -> None:
+        super().__init__(
+            "Axyl Deck Pointer",
+            0x0002,
+            keys=(BTN_LEFT, BTN_RIGHT),
+            rels=(REL_X, REL_Y),
+        )
+
+    def move(self, dx: int, dy: int) -> None:
+        if dx:
+            self.emit(EV_REL, REL_X, dx)
+        if dy:
+            self.emit(EV_REL, REL_Y, dy)
+        if dx or dy:
+            self.sync()
+
+    def button(self, code: int, down: int) -> None:
+        self.emit(EV_KEY, code, down)
+        self.sync()
+
+
+# ------------------------------------------------------------------- bridge ---
+def s16(data: bytes, offset: int) -> int:
+    return struct.unpack_from("<h", data, offset)[0]
+
+
+class Bridge:
+    def __init__(self, keyboard: Keyboard, mouse: Mouse) -> None:
+        self.keyboard = keyboard
+        self.mouse = mouse
+        self.held: dict[int, set[str]] = {}
+        self.stick_direction: dict[str, str | None] = {
+            "lstick": None,
+            "rstick": None,
+        }
+        self.pads: dict[str, tuple[int, int] | None] = {
+            "left": None,
+            "right": None,
+        }
+        self.mouse_buttons: dict[int, set[str]] = {}
+        self.previous: dict[str, bool] = {}
+
+    def _set_key(self, code: int, source: str, down: bool) -> None:
+        sources = self.held.get(code, set())
+        if down:
+            if source in sources:
+                return
+            sources.add(source)
+            self.held[code] = sources
+            if len(sources) == 1:
+                self.keyboard.key(code, 1)
+                self.keyboard.sync()
+        elif source in sources:
+            sources.remove(source)
+            if sources:
+                self.held[code] = sources
+            else:
+                self.held.pop(code, None)
+                self.keyboard.key(code, 0)
+                self.keyboard.sync()
+
+    def _set_mouse_button(self, code: int, source: str, down: bool) -> None:
+        sources = self.mouse_buttons.setdefault(code, set())
+        if down:
+            if source in sources:
+                return
+            sources.add(source)
+            if len(sources) == 1:
+                self.mouse.button(code, 1)
+        elif source in sources:
+            sources.remove(source)
+            if not sources:
+                self.mouse.button(code, 0)
+
+    def _stick(self, name: str, x: int, y: int) -> None:
+        previous = self.stick_direction[name]
+        threshold = STICK_RELEASE if previous else STICK_PRESS
+        ax, ay = abs(x), abs(y)
+        direction: str | None
+        if max(ax, ay) < threshold:
+            direction = None
+        elif ax > ay:
+            direction = "right" if x > 0 else "left"
+        else:
+            # hid-steam reports ABS_Y as -data[50], so a positive raw value is up.
+            direction = "up" if y > 0 else "down"
+        self.stick_direction[name] = direction
+        for candidate, code in ARROWS.items():
+            self._set_key(code, "%s:%s" % (name, candidate), direction == candidate)
+
+    def _trackpad(self, name: str, x: int, y: int, touched: bool) -> None:
+        last = self.pads[name]
+        if not touched:
+            self.pads[name] = None
+            return
+        if last is not None:
+            # Raw pad X grows to the user's right and raw Y grows upward, while
+            # REL_Y grows downward, so only the vertical delta is negated.
+            dx = (x - last[0]) * PAD_SCALE
+            dy = (last[1] - y) * PAD_SCALE
+            dx = max(-PAD_MAX_STEP, min(PAD_MAX_STEP, dx))
+            dy = max(-PAD_MAX_STEP, min(PAD_MAX_STEP, dy))
+            if abs(dx) >= 1.0 or abs(dy) >= 1.0:
+                self.mouse.move(int(round(dx)), int(round(dy)))
+        self.pads[name] = (x, y)
+
+    def _edge(self, name: str, down: bool) -> bool:
+        was = self.previous.get(name, False)
+        self.previous[name] = down
+        return down and not was
+
+    def feed(self, data: bytes) -> bool:
+        if len(data) < REPORT_SIZE:
+            return False
+        if data[0] != 1 or data[1] != 0 or data[2] != REPORT_DECK_STATE:
+            return False
+
+        def bit(byte: int, index: int) -> bool:
+            return bool(data[byte] & (1 << index))
+
+        # D-pad.
+        for name, byte, index in (
+            ("up", 9, 0),
+            ("right", 9, 1),
+            ("left", 9, 2),
+            ("down", 9, 3),
+        ):
+            self._set_key(ARROWS[name], "dpad:%s" % name, bit(byte, index))
+
+        # Sticks: both navigate with the arrow keys.
+        self._stick("lstick", s16(data, 48), s16(data, 50))
+        self._stick("rstick", s16(data, 52), s16(data, 54))
+
+        # Trackpads: pointer motion and a left click when the pad is pressed.
+        self._trackpad("left", s16(data, 16), s16(data, 18), bit(10, 3))
+        self._trackpad("right", s16(data, 20), s16(data, 22), bit(10, 4))
+        self._set_mouse_button(BTN_LEFT, "left-pad", bit(10, 1))
+        self._set_mouse_button(BTN_LEFT, "right-pad", bit(10, 2))
+        self._set_mouse_button(BTN_LEFT, "right-trigger", bit(8, 0))
+        self._set_mouse_button(BTN_RIGHT, "left-trigger", bit(8, 1))
+
+        # Buttons that act once per press.
+        if self._edge("A", bit(8, 7)):
+            self.keyboard.tap(KEY_ENTER)
+        if self._edge("B", bit(8, 5)):
+            self.keyboard.tap(KEY_ESC)
+        if self._edge("X", bit(8, 6)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_K))
+        if self._edge("Y", bit(8, 4)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_Z))
+        if self._edge("L1", bit(8, 3)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_PAGEUP))
+        if self._edge("R1", bit(8, 2)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_PAGEDOWN))
+        return True
+
+    def release_all(self) -> None:
+        for code in list(self.held):
+            if self.held[code]:
+                self.keyboard.key(code, 0)
+        self.held.clear()
+        for code in list(self.mouse_buttons):
+            if self.mouse_buttons[code]:
+                self.mouse.button(code, 0)
+        self.mouse_buttons.clear()
+        self.keyboard.sync()
+        self.mouse.sync()
+
+
+# -------------------------------------------------------------------- lock ---
+def _lock_pid() -> int:
+    try:
+        return int(LOCK.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def _pid_is_daemon(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        cmdline = Path("/proc/%d/cmdline" % pid).read_bytes()
+    except OSError:
+        return True
+    return b"axyl-deck-input" in cmdline
+
+
+def acquire_lock() -> bool:
+    STATE.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(LOCK, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            pid = _lock_pid()
+            if _pid_is_daemon(pid) and pid != os.getpid():
+                return False
+            try:
+                LOCK.unlink()
+            except OSError:
+                return False
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(str(os.getpid()))
+        return True
+    return False
+
+
+def release_lock() -> None:
+    if _lock_pid() == os.getpid():
+        try:
+            LOCK.unlink()
+        except OSError:
+            pass
+
+
+# ------------------------------------------------------------------ daemon ---
+def run_daemon() -> int:
+    if not acquire_lock():
+        print("axyl-deck-input is already running", file=sys.stderr)
+        return 0
+
+    watch = HyprWatch()
+    stop = False
+
+    def stop_daemon(signum, _frame) -> None:
+        nonlocal stop
+        stop = True
+
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, stop_daemon)
+
+    keyboard: Keyboard | None = None
+    mouse: Mouse | None = None
+    bridge: Bridge | None = None
+    fd: int | None = None
+    try:
+        if hypr_socket() is None:
+            log("no Hyprland event socket; refusing to run outside the session")
+            return 1
+
+        keyboard = Keyboard()
+        mouse = Mouse()
+        bridge = Bridge(keyboard, mouse)
+        log("virtual keyboard and pointer created")
+
+        next_open = 0.0
+        next_hypr_check = 0.0
+        last_error = ""
+
+        while not stop:
+            if fd is None:
+                now = time.monotonic()
+                if now >= next_open:
+                    found = find_controller()
+                    if found is None:
+                        message = "no Steam Deck controller hidraw node found"
+                        if message != last_error:
+                            log(message)
+                            last_error = message
+                        next_open = now + OPEN_RETRY
+                    else:
+                        path = found[0]
+                        try:
+                            fd = os.open(
+                                path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+                            )
+                        except OSError as exc:
+                            message = "cannot open %s: %s" % (path, exc)
+                            if message != last_error:
+                                log(message)
+                                last_error = message
+                            next_open = now + OPEN_RETRY
+                        else:
+                            last_error = ""
+                            log("reading %s" % describe(*found))
+                if fd is None:
+                    if not watch.alive():
+                        break
+                    time.sleep(0.5)
+                    continue
+
+            try:
+                ready, _, _ = select.select([fd], [], [], HYPR_POLL)
+            except InterruptedError:
+                continue
+            except OSError as exc:
+                log("select failed: %s" % exc)
+                os.close(fd)
+                fd = None
+                next_open = 0.0
+                continue
+
+            # The controller streams reports continuously, so the select timeout
+            # alone is not a reliable liveness tick.
+            now = time.monotonic()
+            if now >= next_hypr_check:
+                next_hypr_check = now + HYPR_POLL
+                if not watch.alive():
+                    break
+
+            if not ready:
+                continue
+
+            try:
+                data = os.read(fd, REPORT_SIZE)
+            except BlockingIOError:
+                continue
+            except OSError as exc:
+                log("read failed: %s" % exc)
+                os.close(fd)
+                fd = None
+                next_open = 0.0
+                bridge.release_all()
+                continue
+            if not data:
+                log("controller disappeared")
+                os.close(fd)
+                fd = None
+                next_open = 0.0
+                bridge.release_all()
+                continue
+            if not bridge.feed(data):
+                continue
+    finally:
+        if bridge is not None:
+            bridge.release_all()
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if mouse is not None:
+            mouse.close()
+        if keyboard is not None:
+            keyboard.close()
+        release_lock()
+
+    log("stopped")
+    return 0
+
+
+def cmd_check() -> int:
+    found = find_controller()
+    if found is None:
+        print("controller: no Steam Deck controller hidraw node found")
+        status = 1
+    else:
+        print("controller: %s" % describe(*found))
+        try:
+            fd = os.open(found[0], os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            os.close(fd)
+        except OSError as exc:
+            print("read:       failed (%s)" % exc)
+            status = 1
+        else:
+            print("read:       ok")
+            status = 0
+    try:
+        fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        os.close(fd)
+    except OSError as exc:
+        print("uinput:     failed (%s)" % exc)
+        status = 1
+    else:
+        print("uinput:     ok")
+
+    socket = hypr_socket()
+    print("hyprland:   %s" % (socket if socket else "not running"))
+    pid = _lock_pid()
+    if pid and _pid_is_daemon(pid):
+        print("daemon:     running (pid %d)" % pid)
+    else:
+        print("daemon:     not running")
+    return status
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Axyl Deck controller bridge")
+    parser.add_argument("--check", action="store_true", help="show the devices and exit")
+    args = parser.parse_args(argv)
+    if args.check:
+        return cmd_check()
+    return run_daemon()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

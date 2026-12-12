@@ -76,10 +76,12 @@ hl.window_rule({
 })
 
 -- The power key is handled only while this session runs: a short press opens
--- the Deck power menu, a long hold is left to the EC force-off. Steam Input
--- gives the remaining Deck buttons their mapping and provides the on-screen
--- keyboard inside Steam; Steam stays in the background.
+-- the Deck power menu, a long hold is left to the EC force-off. axyl-deck-input
+-- reads the controller's HID reports and injects real uinput keyboard/mouse
+-- events, because Steam Input injects through XTest, which never reaches native
+-- Wayland windows. Steam stays in the background for Big Picture.
 hl.on("hyprland.start", function()
   hl.exec_cmd("axyl-powerd")
+  hl.exec_cmd("axyl-deck-input")
   hl.exec_cmd("steam -silent")
 end)

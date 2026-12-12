@@ -122,7 +122,7 @@ docker/
 steamdeck/                            ← Axyl Hyprland desktop payload for stock SteamOS (steam-deck branch)
   install.sh, uninstall.sh            ← package + session + user install / removal
   CONTROLS.md                         ← visual guide: app buttons, Waybar, physical controls
-  bin/{axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd}
+  bin/{axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd,axyl-deck-input}
   config/{hypr/conf/device.lua,waybar,rofi,foot}
   system/{wayland-sessions,applications}/*.desktop, system/axyl-deck.svg
   assets/{axyl-deck-app,deck-controls,power-menu,waybar,session-flow}.svg  ← diagrams for CONTROLS.md
@@ -186,6 +186,9 @@ Entry points:
 - `steamdeck/bin/axyl-osk` — squeekboard/wvkbd toggle.
 - `steamdeck/bin/axyl-powerd` — power-key daemon for the Hyprland session;
   `--check` prints the detected device, `--menu` opens the menu once.
+- `steamdeck/bin/axyl-deck-input` — controller bridge; reads the Deck's HID
+  reports and injects uinput keyboard/mouse events so the D-pad, sticks and
+  trackpads reach native Wayland clients; `--check` reports device state.
 - `steamdeck/config/rofi/powermenu.sh` — Deck overlay of the shared power menu
   (Sleep, Restart, Power Off, Return to Game Mode, Logout, Cancel).
 
@@ -215,8 +218,8 @@ gesture, and rebinds
 Mode). It adds the Steam Input desktop targets `SUPER + SHIFT + Z` (Axyl Deck
 app) and `SUPER + Page_Up` / `SUPER + Page_Down` (previous / next workspace).
 Because `hl.bind` appends, it first removes the stock binds with
-`pcall(hl.unbind, ...)`. It also autostarts `axyl-powerd` and `steam -silent` on
-`hyprland.start`.
+`pcall(hl.unbind, ...)`. It also autostarts `axyl-powerd`, `axyl-deck-input` and
+`steam -silent` on `hyprland.start`.
 
 The Deck profile renders in **`hypr` scope** (`AXYL_RENDER_SCOPE=hypr`, persisted
 in `~/.config/theme/scope`). `render.py` then skips `kdeglobals`, Qt6ct, GTK,
@@ -248,8 +251,22 @@ the selected device and readability; discovery prefers the internal i8042
 keyboard, then `pmic_pwrkey`, then another udev-tagged device. The daemon exits
 when the Hyprland event socket disappears.
 
+**Controller input:** Steam Input converts the Deck controller into keyboard and
+mouse events through XTest, which only reaches X11 clients — the D-pad, sticks
+and trackpads do nothing in native Wayland windows, and Hyprland's portal has no
+RemoteDesktop interface for Steam to use instead. `axyl-deck-input` therefore
+reads the Deck's HID reports (`Valve Software Steam Deck Controller`, USB
+interface `input2`) and injects `uinput` keyboard and mouse events, which every
+client receives. D-pad and both sticks are arrow keys, both trackpads move the
+pointer and click, A/B are Enter/Escape, X/Y are the OSK and Axyl Deck targets,
+L1/R1 change workspace, L2/R2 are right/left click. `uinput` devices are named
+`Axyl Deck Keyboard` and `Axyl Deck Pointer`. The daemon never writes to Steam's
+config and exits with the session; Steam still runs for Big Picture, and its own
+XTest events can duplicate a press inside XWayland windows.
+
 Runtime state is in `~/.local/state/axyl-deck/`: `switch.log`, `session.log`,
-`keyboard.log`, `power.log`, `power.lock`, `packages-before.txt`, `tree/`
+`keyboard.log`, `power.log`, `power.lock`, `input.log`, `input.lock`,
+`packages-before.txt`, `tree/`
 (staged repair copy used by `axyl-switch setup`, which runs
 `pkexec install.sh --repair --yes --user deck`), and `backup-*/` (timestamped
 user-file backups; never deleted by uninstall).
@@ -268,7 +285,8 @@ Pitfalls:
 | Power button still suspends or does nothing | `axyl-powerd` is not running, or the device was not found | `axyl-powerd --check`; read `power.log`; `install.sh --repair` |
 | Power menu reopens on wake | the wake press was not recognised as a resume | Keep the `CLOCK_BOOTTIME` check in `axyl-powerd`; reinstall/repair |
 | Grabbing the power key breaks volume/media | the key shares the internal i8042 keyboard | Never `EVIOCGRAB` it; listen only |
-| Deck buttons do nothing in the desktop | Steam Input desktop layout not applied, or Steam not running | Apply **Axyl Desktop**; keep `steam -silent` running |
+| Deck buttons, sticks or trackpads do nothing in the desktop | Steam Input injects through XTest, which never reaches native Wayland clients | Keep `axyl-deck-input` running (`--check`, `input.log`); it injects uinput events |
+| A Deck press acts twice in an XWayland app | Steam Input's own XTest event also lands in X11 windows | Expected; Wayland clients, Hyprland and Rofi see only the bridge |
 | `hyprctl` fails over ssh | session env missing / stale instance dirs | `axyl-switch` sets `XDG_RUNTIME_DIR` and picks the newest live `hypr/*/.socket.sock` |
 | SteamOS update removes the session | updates rewrite `/usr` | `install.sh --repair` (or **Repair** in the app) |
 | `pacman -S` fails on space | `/` is small | Installer uses `~/.cache/axyl-pacman` and deletes it; abort below 350 MB, warn below 600 MB |

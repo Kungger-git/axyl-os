@@ -91,11 +91,11 @@ The switch is one-shot: a crash or power cycle always lands in Game Mode.
 | # | Control | What it does |
 |---|---|---|
 | 1 | Touchscreen | Pointer and taps (mapped to the internal panel) |
-| 2 | Left trackpad | Pointer, scroll, tap-to-click |
-| 3 | Right trackpad | Pointer, scroll, tap-to-click |
-| 4 | Left stick | Gamepad input through Steam Input |
-| 5 | Right stick | Gamepad input through Steam Input |
-| 6 | D-pad | `SUPER + arrows`: move focus |
+| 2 | Left trackpad | Pointer; press to click |
+| 3 | Right trackpad | Pointer; press to click |
+| 4 | Left stick | Arrow keys: navigate |
+| 5 | Right stick | Arrow keys: navigate |
+| 6 | D-pad | Arrow keys: navigate |
 | 7 | A / B / X / Y | Enter / Escape / on-screen keyboard / Axyl Deck app |
 | 8 | L1 / R1 | Previous / next workspace |
 | 9 | L2 / R2 | Right / left mouse click |
@@ -104,17 +104,15 @@ The switch is one-shot: a crash or power cycle always lands in Game Mode.
 | 12 | Power | **Short press:** the power menu. **Long hold:** hardware force-off. |
 | 13 | Volume / Ports | Hardware volume, dock and headphones |
 
-Steam starts silently in Hyprland. **Steam must be running** for the buttons to
-reach apps through Steam Input. The touchscreen and trackpads drive the pointer
-directly.
-
-To use the desktop with only the Deck controls, apply the Steam Input desktop
-layout in [section 6](#6-power-menu-and-steam-input). The on-screen keyboard is
-the reliable way to type.
+The session starts `axyl-deck-input`, which reads the controller's HID stream and
+injects real keyboard and mouse events through `uinput`. Wayland clients, Hyprland
+itself, Rofi and Waybar all receive them, so no Steam Input layout has to be
+applied by hand. Steam still runs silently in the background for Big Picture and
+the games library. The on-screen keyboard is the reliable way to type.
 
 ---
 
-## 6. Power menu and Steam Input
+## 6. Power menu and controller input
 
 ### A short press on the power button
 
@@ -139,30 +137,35 @@ menu.
 The same menu is on `SUPER + SHIFT + Q`. Game Mode and KDE keep their own power
 behavior because the daemon only runs inside the Hyprland session.
 
-### Steam Input desktop layout
+### Controller bridge
 
-The Deck's buttons are not compositor keys. While Steam runs, the kernel removes
-the gamepad device, and Steam Input converts each button. Apply this once:
+Steam Input turns the Deck into keyboard and mouse events through XTest. XTest
+only reaches X11 clients, so the D-pad, sticks and trackpads do nothing in native
+Wayland windows. `axyl-deck-input` closes that gap: it reads the same controller
+HID reports and injects real keyboard and mouse events through `uinput`, which
+every Wayland client receives.
 
-1. Open **Steam → Settings → Controller → Desktop Layout → Edit**.
-2. Set the bindings below and save the layout as **Axyl Desktop**.
-3. Keep Steam running (the session starts it with `steam -silent`).
+| Deck input | Desktop action |
+|---|---|
+| D-pad | Arrow keys |
+| Left stick, right stick | Arrow keys |
+| Left / right trackpad | Pointer motion |
+| Trackpad press | Left click |
+| A | `Enter` |
+| B | `Escape` |
+| X | Toggle the on-screen keyboard |
+| Y | Open Axyl Deck |
+| L1 / R1 | Previous / next workspace |
+| L2 / R2 | Right / left mouse click |
+| View / Menu / Quick Access / Steam | Left to Steam Input |
 
-| Deck input | Steam Input binding | Desktop action |
-|---|---|---|
-| D-pad up / down / left / right | Keyboard `Super+Up` / `Super+Down` / `Super+Left` / `Super+Right` | Move focus |
-| A | Keyboard `Enter` | Accept |
-| B | Keyboard `Escape` | Cancel |
-| X | Keyboard `Super+Shift+K` | Toggle the on-screen keyboard |
-| Y | Keyboard `Super+Shift+Z` | Open Axyl Deck |
-| L1 / R1 | Keyboard `Super+Page_Up` / `Super+Page_Down` | Previous / next workspace |
-| L2 / R2 | Mouse right click / left click | Click |
-| View / Menu / Quick Access / Steam | Leave unassigned | Steam UI |
-| Left / right stick | Leave as joystick | Gamepad input |
+```bash
+axyl-deck-input --check     # controller, /dev/uinput and session state
+```
 
-The touchscreen and both trackpads need no mapping. If a button does nothing,
-check that Steam is running and that **Axyl Desktop** is the active desktop
-layout.
+The bridge starts on `hyprland.start` and exits when the session ends, so Game
+Mode and KDE are untouched. Its log is
+`~/.local/state/axyl-deck/input.log`.
 
 ---
 
@@ -176,7 +179,7 @@ layout.
 | Open a terminal | **Terminal**, or `SUPER + Return` |
 | Launch an app | `SUPER + D` (Rofi), or tap **Axyl** then a button |
 | Type without a keyboard | **KB** in Waybar, or `SUPER + SHIFT + K` |
-| Use only the Deck buttons | Apply the **Axyl Desktop** Steam Input layout in section 6 |
+| Use only the Deck buttons | The controller bridge handles them automatically (section 6) |
 | Change TDP / fan / brightness | **Deck Controls** |
 | Fix things after a SteamOS update | **Setup / Repair** |
 | See what went wrong | **Logs** |
@@ -201,8 +204,9 @@ layout.
 - **On-screen keyboard blank:** the layout file is missing; re-run **Setup / Repair**.
 - **Taps land away from your finger:** the touchscreen rotation was lost. Re-run
   **Setup / Repair**; `device.lua` must keep `input.touchdevice.transform = 3`.
-- **Deck buttons do nothing:** open Steam, confirm **Axyl Desktop** is the active
-  desktop layout, and keep Steam running.
+- **Deck buttons do nothing:** the controller bridge is not running. Run
+  `axyl-deck-input --check` and read `~/.local/state/axyl-deck/input.log`; re-run
+  **Setup / Repair** if it is missing.
 - **Lock screen:** intentionally disabled. `SUPER + L` explains why; use the
   power menu → **Sleep** instead.
 
@@ -210,8 +214,8 @@ layout.
 
 ## 9. Keyboard shortcuts
 
-These need a keyboard (docked, Bluetooth, or the Steam Input desktop mapping).
-They are the shared Axyl binds plus the three Deck desktop targets.
+These need a keyboard (docked, Bluetooth, or the controller bridge). They are the
+shared Axyl binds plus the three Deck desktop targets.
 
 | Keys | Action |
 |---|---|

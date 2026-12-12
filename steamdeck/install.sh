@@ -111,7 +111,7 @@ install_system() {
     as_root install -m644 "$SCRIPT_DIR/system/wayland-sessions/axyl-hyprland.desktop" \
         /usr/share/wayland-sessions/axyl-hyprland.desktop
     local name
-    for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd; do
+    for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input; do
         as_root ln -sf "$TARGET_HOME/.local/bin/$name" "/usr/local/bin/$name"
     done
 }
@@ -126,6 +126,7 @@ backup_user() {
         .config/mako .config/fastfetch .config/kitty \
         .local/bin/axyl-switch .local/bin/axyl-deck .local/bin/axyl-osk \
         .local/bin/axyl-powerd \
+        .local/bin/axyl-deck-input \
         .local/bin/axyl-hyprland-session .local/bin/screenshot \
         .local/bin/start-audio.sh .local/bin/waybar-battery \
         .local/bin/hypr-effects .local/bin/timer \
@@ -237,6 +238,7 @@ validate() {
     local missing=()
     [[ -x "$TARGET_HOME/.local/bin/axyl-switch" ]] || missing+=("axyl-switch")
     [[ -x "$TARGET_HOME/.local/bin/axyl-powerd" ]] || missing+=("axyl-powerd")
+    [[ -x "$TARGET_HOME/.local/bin/axyl-deck-input" ]] || missing+=("axyl-deck-input")
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")

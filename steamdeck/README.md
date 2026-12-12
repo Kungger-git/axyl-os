@@ -90,8 +90,8 @@ one-shot: `DefaultLoginMode` stays `game`, so a reboot (or a crash) comes back t
 Game Mode.
 
 On first login the session renders the palette, starts Waybar, Mako, the
-clipboard watcher, the polkit agent, the power-key daemon and **Steam in silent
-mode** (Steam Input gives the Deck buttons and trackpads their mapping).
+clipboard watcher, the polkit agent, the power-key daemon, the controller bridge
+and **Steam in silent mode**.
 
 ---
 
@@ -167,10 +167,12 @@ button.
 
 | Control | Result |
 |---|---|
-| Trackpads / touchscreen | Pointer and tapping; the touchscreen is rotated to match the panel (`touchdevice.transform = 3`) |
-| Touchpad | Tap-to-click, natural scroll, clickfinger |
+| Trackpads | Pointer motion; press the pad to click (controller bridge) |
+| Touchscreen | Pointer and tapping; rotated to match the panel (`touchdevice.transform = 3`) |
+| Touchpad input options | Tap-to-click, natural scroll, clickfinger |
 | Four-finger horizontal swipe | Previous / next workspace |
-| D-pad | `SUPER + arrows`: move focus (Steam Input desktop layout) |
+| D-pad | Arrow keys: move focus |
+| Left / right stick | Arrow keys: move focus |
 | A / B | Enter / Escape |
 | X | On-screen keyboard |
 | Y | Axyl Deck app |
@@ -193,35 +195,42 @@ The remaining binds are the shared Axyl set from
 `SUPER + W` browser bind (Brave may be absent) and the stock `SUPER + L` lock
 bind (see below).
 
-**Steam Input** must be enabled in Steam so the Deck's physical buttons and
-trackpads produce input. Steam runs silently in the background; open Big Picture
-with `SUPER + W` when you want the gamepad UI.
+**Steam** is not required for the Deck controls: `axyl-deck-input` reads the
+controller directly. Steam still runs silently in the background; open Big
+Picture with `SUPER + W` when you want the gamepad UI.
 
-### Steam Input desktop layout
+### Controller bridge
 
-The D-pad, A/B/X/Y, L1/R1 and L2/R2 rows above are not compositor binds: while
-Steam runs, the kernel removes the Deck gamepad device, and Steam Input turns
-those buttons into keyboard and mouse events. Apply this layout once:
+Steam Input injects keyboard and mouse events through XTest. XTest only reaches
+X11 clients, so the D-pad, sticks and trackpads do nothing in native Wayland
+windows. `axyl-deck-input` reads the controller's HID reports and injects real
+keyboard and mouse events through `uinput`, which every Wayland client receives.
 
-1. Open **Steam → Settings → Controller → Desktop Layout → Edit**.
-2. Set the bindings below and save the layout as **Axyl Desktop**.
-3. Keep Steam running in the background (the session starts it with
-   `steam -silent`).
+| Deck input | Desktop action |
+|---|---|
+| D-pad | Arrow keys |
+| Left stick, right stick | Arrow keys |
+| Left / right trackpad | Pointer motion |
+| Trackpad press | Left click |
+| A | `Enter` |
+| B | `Escape` |
+| X | Toggle the on-screen keyboard |
+| Y | Open Axyl Deck |
+| L1 / R1 | Previous / next workspace |
+| L2 / R2 | Right / left mouse click |
+| View / Menu / Quick Access / Steam | Left to Steam Input |
 
-| Deck input | Steam Input binding | Desktop action |
-|---|---|---|
-| D-pad up / down / left / right | Keyboard `Super+Up` / `Super+Down` / `Super+Left` / `Super+Right` | Move focus |
-| A | Keyboard `Enter` | Accept |
-| B | Keyboard `Escape` | Cancel |
-| X | Keyboard `Super+Shift+K` | Toggle the on-screen keyboard |
-| Y | Keyboard `Super+Shift+Z` | Open Axyl Deck |
-| L1 / R1 | Keyboard `Super+Page_Up` / `Super+Page_Down` | Previous / next workspace |
-| L2 / R2 | Mouse right click / left click | Click |
-| View / Menu / Quick Access / Steam | Leave unassigned | Steam UI |
-| Left / right stick | Leave as joystick | Gamepad input |
+```bash
+axyl-deck-input --check     # controller, /dev/uinput and session state
+```
 
-The touchscreen and both trackpads keep driving the pointer directly and need no
-Steam Input mapping.
+The bridge starts on `hyprland.start`, exits when the session ends, and logs to
+`~/.local/state/axyl-deck/input.log`. The touchscreen keeps its own rotation
+(`input.touchdevice.transform = 3`) and needs no bridge mapping.
+
+Steam Input may still deliver its desktop-layout events to XWayland windows, so a
+button that Steam also binds can arrive twice in an X11 app such as the Steam
+client. Wayland windows, the compositor, Rofi and Waybar see only the bridge.
 
 ### On-screen keyboard
 
