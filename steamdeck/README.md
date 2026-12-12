@@ -19,8 +19,9 @@ pill and physical control does, with diagrams.
   portals, Deck input/OSK helpers and fonts from the **SteamOS repositories**
   with `pacman -S --needed` (never `-Syu`, never a downgrade).
 - Registers the `axyl-hyprland.desktop` Wayland session in
-  `~/.local/share/wayland-sessions/` and adds that directory to SDDM through
-  `/etc/sddm.conf.d/99-axyl-deck.conf`. No Axyl-owned file lives in `/usr`.
+  `/var/lib/axyl-deck/share/wayland-sessions/`, adds it to SDDM through
+  `/etc/sddm.conf.d/99-axyl-deck.conf` and to `steamosctl` through a
+  `steamos-manager.service` user drop-in. No Axyl-owned file lives in `/usr`.
 - Copies the shared `skel/` desktop config, then overlays the Deck profile from
   `steamdeck/config/`: 1280x800 landscape monitor, touchpad/gesture tuning and
   1280x800 Foot/Rofi profiles. `render.py` draws a compact, theme-aware Waybar
@@ -107,8 +108,8 @@ every dotfile survive. Two layers rebuild the packages:
   missed or failed boot repair is recovered on the next click:
 
 1. The launcher checks the user binaries, Hyprland configuration, session
-   entry, `/etc/sddm.conf.d/99-axyl-deck.conf`, the repair unit and the package
-   commands.
+   entry, the SDDM and `steamos-manager` configuration, the repair unit and the
+   package commands.
 2. If anything is missing it runs the staged installer (`--repair`, and
    `--no-packages` when the packages are still present). `pkexec` shows the KDE
    administrator prompt; no terminal is needed.
@@ -346,7 +347,7 @@ On the LCD Deck only TDP, CPU governor and fan control are exposed through
 - **SteamOS updates** rewrite `/usr`. The `axyl-deck-repair.service` boot unit
   reinstalls the packages before SDDM starts, and the **Axyl Deck** desktop icon
   (`axyl-deck-launch`, or **Repair** in the app) is the fallback. The session
-  entry and SDDM search path live in `~/.local/share/wayland-sessions` and
+  entry and search paths live in `/var/lib/axyl-deck/share/wayland-sessions` and
   `/etc`, so the update cannot remove them. User configuration under `~/.config`
   is untouched.
 - **pacman cache:** packages are downloaded to

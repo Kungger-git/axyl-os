@@ -57,6 +57,11 @@ STATE="$TARGET_HOME/.local/state/axyl-deck"
 # Persistent on purpose: a repair after a SteamOS update can reuse the packages
 # without downloading them again.
 CACHE="$TARGET_HOME/.local/share/axyl-deck/pkgcache"
+# Outside /usr so a SteamOS update cannot remove them. /var is its own
+# persistent filesystem and /etc is an overlay whose upperdir lives on /var.
+SESSION_DIR="/var/lib/axyl-deck/share/wayland-sessions"
+SDDM_CONFIG="/etc/sddm.conf.d/99-axyl-deck.conf"
+DISCOVERY_DROPIN="/etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf"
 
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -153,22 +158,53 @@ install_packages() {
 install_sddm_config() {
     # SDDM only looks in /usr/local/share/wayland-sessions and
     # /usr/share/wayland-sessions by default, and both live in the /usr image
-    # that a SteamOS update replaces. The home directory below survives, so add
-    # it to SDDM's search path. /etc is an overlay whose upper directory sits on
-    # /var, so this file survives updates too.
-    local dirs="$TARGET_HOME/.local/share/wayland-sessions"
-    dirs+=",/usr/local/share/wayland-sessions,/usr/share/wayland-sessions"
+    # that a SteamOS update replaces. Add the persistent /var directory.
+    local dirs="$SESSION_DIR,/usr/local/share/wayland-sessions"
+    dirs+=",/usr/share/wayland-sessions"
     local rendered
     rendered="$(mktemp)"
     cat >"$rendered" <<EOF
-# Installed by the Axyl Deck installer. Keeping the session in the home
-# directory means a SteamOS update cannot remove it.
+# Installed by the Axyl Deck installer. The session lives in /var so a SteamOS
+# update cannot remove it.
 [Wayland]
 SessionDir=$dirs
 EOF
     as_root install -d /etc/sddm.conf.d
-    as_root install -m644 "$rendered" /etc/sddm.conf.d/99-axyl-deck.conf
+    as_root install -m644 "$rendered" "$SDDM_CONFIG"
     rm -f "$rendered"
+}
+
+reload_user_manager() {
+    # Only needed right away; the drop-in is read at the next login anyway.
+    local uid bus
+    uid="$(id -u "$TARGET_USER")"
+    bus="/run/user/$uid/bus"
+    [[ -S "$bus" ]] || return 0
+    local session_env=(XDG_RUNTIME_DIR="/run/user/$uid"
+                       DBUS_SESSION_BUS_ADDRESS="unix:path=$bus")
+    as_root runuser -u "$TARGET_USER" -- env "${session_env[@]}" \
+        systemctl --user daemon-reload \
+        || warn "could not reload the user manager; log in again"
+    as_root runuser -u "$TARGET_USER" -- env "${session_env[@]}" \
+        systemctl --user try-restart steamos-manager.service \
+        || warn "could not restart steamos-manager.service; log in again"
+}
+
+install_session_discovery() {
+    # steamosctl asks steamos-manager for the session list, and that daemon
+    # scans XDG_DATA_DIRS (not the user's data home). Its stock list is
+    # entirely under /usr, which an update replaces, so add our /var directory.
+    local data="${SESSION_DIR%/wayland-sessions}"
+    local rendered
+    rendered="$(mktemp)"
+    cat >"$rendered" <<EOF
+[Service]
+Environment=XDG_DATA_DIRS=$data:/usr/local/share:/usr/share
+EOF
+    as_root install -d /etc/systemd/user/steamos-manager.service.d
+    as_root install -m644 "$rendered" "$DISCOVERY_DROPIN"
+    rm -f "$rendered"
+    reload_user_manager
 }
 
 install_repair_service() {
@@ -252,12 +288,16 @@ EOF
     fi
 }
 
-remove_legacy_usr_files() {
-    # Older versions installed into /usr. Drop those copies, otherwise SDDM
-    # lists the same session twice and the links point at files a SteamOS
-    # update is about to delete anyway. /usr can be read-only, so never abort.
+remove_legacy_entries() {
+    # Older versions installed into /usr, and one intermediate build used the
+    # user's XDG data dir, which steamos-manager never scans. Drop those copies
+    # so SDDM does not list the same session twice. /usr can be read-only, so
+    # never abort on it.
     as_root rm -f /usr/share/wayland-sessions/axyl-hyprland.desktop \
         || warn "could not remove the legacy /usr session entry"
+    as_root rm -f "$TARGET_HOME/.local/share/wayland-sessions/axyl-hyprland.desktop" \
+        || warn "could not remove the legacy home session entry"
+    as_root rmdir "$TARGET_HOME/.local/share/wayland-sessions" 2>/dev/null || true
     local name link
     for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk \
                 axyl-powerd axyl-deck-input axyl-deck-launch; do
@@ -270,19 +310,18 @@ remove_legacy_usr_files() {
 
 install_system() {
     log "Installing the session entry, SDDM search path and repair service"
-    local sessions="$TARGET_HOME/.local/share/wayland-sessions"
     local rendered
-    remove_legacy_usr_files
-    as_root install -d -o "$TARGET_USER" -g "$TARGET_GROUP" "$sessions"
+    remove_legacy_entries
+    as_root install -d -m755 "$SESSION_DIR"
     rendered="$(mktemp)"
     # SDDM does not expand $HOME in Exec, so render the absolute path.
     sed "s|^Exec=.*|Exec=$TARGET_HOME/.local/bin/axyl-hyprland-session|" \
         "$SCRIPT_DIR/system/wayland-sessions/axyl-hyprland.desktop" >"$rendered"
-    as_root install -m644 -o "$TARGET_USER" -g "$TARGET_GROUP" \
-        "$rendered" "$sessions/axyl-hyprland.desktop"
+    as_root install -m644 "$rendered" "$SESSION_DIR/axyl-hyprland.desktop"
     rm -f "$rendered"
 
     install_sddm_config
+    install_session_discovery
     install_repair_service
 }
 
@@ -420,9 +459,9 @@ validate() {
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
-    [[ -f "$TARGET_HOME/.local/share/wayland-sessions/axyl-hyprland.desktop" ]] \
-        || missing+=("session entry")
-    [[ -f /etc/sddm.conf.d/99-axyl-deck.conf ]] || missing+=("SDDM session dir")
+    [[ -f "$SESSION_DIR/axyl-hyprland.desktop" ]] || missing+=("session entry")
+    [[ -f "$SDDM_CONFIG" ]] || missing+=("SDDM session dir")
+    [[ -f "$DISCOVERY_DROPIN" ]] || missing+=("session discovery")
     [[ -f /etc/systemd/system/axyl-deck-repair.service ]] \
         || missing+=("repair service")
     [[ -x /etc/axyl-deck/repair.sh ]] || missing+=("repair script")

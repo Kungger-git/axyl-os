@@ -45,9 +45,14 @@ fi
 
 echo "==> Removing the Axyl session entry and SDDM search path"
 as_root rm -f /usr/share/wayland-sessions/axyl-hyprland.desktop
+as_root rm -f /var/lib/axyl-deck/share/wayland-sessions/axyl-hyprland.desktop
+as_root rmdir /var/lib/axyl-deck/share/wayland-sessions \
+    /var/lib/axyl-deck/share 2>/dev/null || true
 as_root rm -f "$TARGET_HOME/.local/share/wayland-sessions/axyl-hyprland.desktop"
 rmdir "$TARGET_HOME/.local/share/wayland-sessions" 2>/dev/null || true
 as_root rm -f /etc/sddm.conf.d/99-axyl-deck.conf
+as_root rm -f /etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf
+as_root rmdir /etc/systemd/user/steamos-manager.service.d 2>/dev/null || true
 
 # Older versions linked the commands into /usr/local/bin; clean those up too.
 for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch; do

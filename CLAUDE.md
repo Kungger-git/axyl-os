@@ -175,23 +175,24 @@ Entry points:
 
 - `steamdeck/install.sh` — installs SteamOS packages with `pacman -S --needed`
   (never `-Syu`, never a downgrade), writes the SDDM session entry to
-  `~/.local/share/wayland-sessions/`, points SDDM at it through
-  `/etc/sddm.conf.d/99-axyl-deck.conf`, installs
-  `/etc/systemd/system/axyl-deck-repair.service` + `/etc/axyl-deck/repair.sh`,
+  `/var/lib/axyl-deck/share/wayland-sessions/`, points SDDM at it through
+  `/etc/sddm.conf.d/99-axyl-deck.conf`, teaches `steamos-manager` the directory
+  through `/etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf`,
+  installs `/etc/systemd/system/axyl-deck-repair.service` + `/etc/axyl-deck/repair.sh`,
   copies user config, renders the palette, stages a repair tree. Temporarily runs
   `steamos-readonly disable` (restored by an EXIT trap) because SteamOS mounts
   the btrfs root read-only, runs `pacman -Sy` only when the sync database is
   missing, and reinitializes `pacman-key` when the update emptied the keyring.
   Flags: `--yes`, `--repair`, `--user-only`, `--no-packages`, `--user NAME`.
 - `steamdeck/bin/axyl-deck-launch` — desktop entry target. Verifies the user
-  binaries, Hyprland config, home session entry, `/etc` SDDM config, repair unit
-  and package commands; repairs automatically through the staged installer
+  binaries, Hyprland config, session entry, `/etc` SDDM and `steamos-manager`
+  config, repair unit and package commands; repairs automatically through the staged installer
   (`pkexec` when needed) and then opens `axyl-switch`. `--check` reports only,
   `--repair` forces the repair.
 - `steamdeck/uninstall.sh` — disables and removes the repair unit, the session
-  entry, `/etc/sddm.conf.d/99-axyl-deck.conf`, the app icon and any legacy
-  `/usr/local/bin` symlinks; `--purge` also removes the user config. Packages and
-  backups are kept.
+  entry, `/etc/sddm.conf.d/99-axyl-deck.conf`, the `steamos-manager` drop-in, the
+  app icon and any legacy `/usr/local/bin` symlinks; `--purge` also removes the
+  user config. Packages and backups are kept.
 - `steamdeck/bin/axyl-switch` — GTK3 app **and** CLI (`hyprland`, `kde`, `game`,
   `steam`, `terminal`, `keyboard`, `controls`, `status`, `logs`, `setup`).
 - `steamdeck/bin/axyl-hyprland-session` — SDDM session wrapper; sets the Qt/
@@ -217,11 +218,15 @@ ttf-jetbrains-mono ttf-nerd-fonts-symbols polkit-kde-agent`.
 
 **No Axyl-owned file lives in `/usr`.** SteamOS updates replace the `/usr`
 image, which is what made the old `/usr/local/bin` symlinks and the
-`/usr/share/wayland-sessions` entry disappear. The session entry is under
-`~/.local/share/wayland-sessions` (steamos-manager discovers it through the XDG
-data dirs), SDDM is pointed there by `/etc/sddm.conf.d/99-axyl-deck.conf`, and
-the repair unit lives in `/etc` — an overlay whose upperdir is
-`/var/lib/overlays/etc/upper`, so both survive an update.
+`/usr/share/wayland-sessions` entry disappear. The canonical session entry is
+`/var/lib/axyl-deck/share/wayland-sessions/axyl-hyprland.desktop`. SDDM is
+pointed there by `/etc/sddm.conf.d/99-axyl-deck.conf`. `steamos-manager` scans
+only `XDG_DATA_DIRS` (not the user's data home), and its stock list is entirely
+under `/usr`, so `/etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf`
+sets `XDG_DATA_DIRS=/var/lib/axyl-deck/share:/usr/local/share:/usr/share` for
+that daemon. `/var` is its own ext4 filesystem and the repair unit lives in
+`/etc` — an overlay whose upperdir is `/var/lib/overlays/etc/upper` — so all of
+it survives an update.
 `axyl-deck-repair.service` runs before `sddm.service`; its script exits
 immediately while Hyprland is installed, otherwise waits up to 120 s for the
 network and runs the staged installer (`--repair --yes`); its log is
@@ -334,7 +339,8 @@ Pitfalls:
 | A Deck press acts twice in an XWayland app | Steam Input's own XTest event also lands in X11 windows | Expected; Wayland clients, Hyprland and Rofi see only the bridge |
 | `hyprctl` fails over ssh | session env missing / stale instance dirs | `axyl-switch` sets `XDG_RUNTIME_DIR` and picks the newest live `hypr/*/.socket.sock` |
 | SteamOS update removes the packages | updates rewrite `/usr` | `axyl-deck-repair.service` rebuilds them before SDDM at the next boot (`repair.log`); the Axyl Deck icon (`axyl-deck-launch`) or **Repair** in the app is the fallback. The session entry and `/etc` config survive the update |
-| Session entry missing after an update | it was installed to `/usr/share/wayland-sessions` (old versions) | Re-run `install.sh --repair`; the entry now lives in `~/.local/share/wayland-sessions` |
+| Session entry missing after an update | it was installed to `/usr/share/wayland-sessions` (old versions) | Re-run `install.sh --repair`; the entry now lives in `/var/lib/axyl-deck/share/wayland-sessions` |
+| `steamosctl` does not list the session | `steamos-manager` scans only `XDG_DATA_DIRS`, not `~/.local/share` | Keep `/etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf`; re-run `install.sh --repair`, then log in again |
 | Repair unit does not run at boot | `/etc` was reset, or the unit is not enabled | `systemctl is-enabled axyl-deck-repair.service`; re-run `install.sh --repair` |
 | `pacman`: `unable to lock database: Read-only file system` | SteamOS keeps the btrfs root read-only (`steamos-readonly status` = `enabled`) | Installer disables it before writing and re-enables it on exit; manually `sudo steamos-readonly disable` if a repair is interrupted |
 | `pacman`: `Public keyring not found` / `keyring is not writable` | A SteamOS update reset the keyring and left it empty | Installer runs `pacman-key --init` and `--populate archlinux holo` before installing |

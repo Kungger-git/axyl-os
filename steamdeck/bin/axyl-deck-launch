@@ -13,8 +13,9 @@ TARGET_USER="$(id -un)"
 TARGET_HOME="${HOME:-$(getent passwd "$TARGET_USER" | cut -d: -f6)}"
 STATE="$TARGET_HOME/.local/state/axyl-deck"
 LOG="$STATE/launcher.log"
-SESSION_ENTRY="$TARGET_HOME/.local/share/wayland-sessions/axyl-hyprland.desktop"
+SESSION_ENTRY="/var/lib/axyl-deck/share/wayland-sessions/axyl-hyprland.desktop"
 SDDM_CONFIG="/etc/sddm.conf.d/99-axyl-deck.conf"
+DISCOVERY_DROPIN="/etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf"
 REPAIR_UNIT="/etc/systemd/system/axyl-deck-repair.service"
 REPAIR_SCRIPT="/etc/axyl-deck/repair.sh"
 LOCAL_BIN="$TARGET_HOME/.local/bin"
@@ -89,9 +90,9 @@ collect_missing() {
         NEED_ROOT=1
     fi
 
-    # These three live in /etc (which survives updates) and are what lets SDDM
-    # find the session and the boot unit rebuild the packages.
-    for path in "$SDDM_CONFIG" "$REPAIR_UNIT" "$REPAIR_SCRIPT"; do
+    # These live outside /usr and are what lets SDDM find the session,
+    # steamosctl list it, and the boot unit rebuild the packages.
+    for path in "$SDDM_CONFIG" "$DISCOVERY_DROPIN" "$REPAIR_UNIT" "$REPAIR_SCRIPT"; do
         if [[ ! -e "$path" ]]; then
             MISSING+=("$path")
             NEED_ROOT=1

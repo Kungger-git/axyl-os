@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Axyl Hyprland session for stock SteamOS (Steam Deck).
-# Launched by SDDM from ~/.local/share/wayland-sessions/axyl-hyprland.desktop.
+# Launched by SDDM from /var/lib/axyl-deck/share/wayland-sessions/.
 set -euo pipefail
 
 STATE="$HOME/.local/state/axyl-deck"

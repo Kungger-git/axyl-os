@@ -111,8 +111,9 @@ The `master` branch is unaffected and still uses Arch `core`/`extra`/`multilib`.
 `steamdeck/` adds an optional Axyl Hyprland desktop to a **stock SteamOS** Deck
 without replacing Game Mode or KDE. Run `steamdeck/install.sh` in Desktop Mode:
 it installs the Hyprland stack from the SteamOS repos, registers the
-`axyl-hyprland.desktop` SDDM session from `~/.local/share/wayland-sessions` (so a
-SteamOS update cannot delete it), and installs the **Axyl Deck** app
+`axyl-hyprland.desktop` SDDM session from
+`/var/lib/axyl-deck/share/wayland-sessions` (so a SteamOS update cannot delete
+it), and installs the **Axyl Deck** app
 (`axyl-switch`), the hardware CLI (`axyl-deck`) and the on-screen keyboard
 toggle (`axyl-osk`).
 
