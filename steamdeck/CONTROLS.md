@@ -183,6 +183,7 @@ Mode and KDE are untouched. Its log is
 | Go back to KDE | **Return to KDE Desktop** |
 | Open a terminal | **Terminal**, or `SUPER + Return` |
 | Launch an app | `SUPER + D` (Rofi), or tap **Axyl** then a button |
+| Change the desktop look | `SUPER + SHIFT + T` (four designs, previewed live) |
 | Type without a keyboard | **KB** in Waybar, or `SUPER + SHIFT + K` |
 | Use only the Deck buttons | The controller bridge handles them automatically (section 6) |
 | Change TDP / fan / brightness | **Deck Controls** |

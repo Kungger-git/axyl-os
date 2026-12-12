@@ -33,6 +33,9 @@ pill and physical control does, with diagrams.
   through the embedded controller.
 - Renders the opencode palette in **`hypr` scope**, so KDE, Qt6ct, GTK and the
   KDE colour scheme are never restyled.
+- Carries the four Axyl designs from `master` (`ember`, `glacier`, `amber`,
+  `violet`); `SUPER + SHIFT + T` previews them live and `themes.py set <name>`
+  persists one. The look stays inside the Hyprland session.
 - Stages a self-contained repair tree at `~/.local/state/axyl-deck/tree/` so the
   app can re-apply the setup after a SteamOS update.
 
