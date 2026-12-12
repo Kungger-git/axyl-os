@@ -111,7 +111,8 @@ The `master` branch is unaffected and still uses Arch `core`/`extra`/`multilib`.
 `steamdeck/` adds an optional Axyl Hyprland desktop to a **stock SteamOS** Deck
 without replacing Game Mode or KDE. Run `steamdeck/install.sh` in Desktop Mode:
 it installs the Hyprland stack from the SteamOS repos, registers the
-`axyl-hyprland.desktop` SDDM session, and installs the **Axyl Deck** app
+`axyl-hyprland.desktop` SDDM session from `~/.local/share/wayland-sessions` (so a
+SteamOS update cannot delete it), and installs the **Axyl Deck** app
 (`axyl-switch`), the hardware CLI (`axyl-deck`) and the on-screen keyboard
 toggle (`axyl-osk`).
 
@@ -124,11 +125,12 @@ axyl-switch game --yes      # back to Steam Game Mode
 
 Switching is one-shot through `steamosctl`, so `DefaultLoginMode` is never
 changed. The installer keeps KDE's configuration intact, backs up every
-overwritten user file, and stages a repair tree so the setup can be re-applied
-after a SteamOS update. The **Axyl Deck** desktop icon runs `axyl-deck-launch`:
-it verifies the installed files on every launch and automatically reinstalls the
-packages, session entry and commands (with one administrator prompt) when an
-update has removed them. Inside the Hyprland session a short power-button press
+overwritten user file, and stages a repair tree plus the
+`axyl-deck-repair.service` boot unit so the setup is rebuilt after a SteamOS
+update. The **Axyl Deck** desktop icon runs `axyl-deck-launch`: it verifies the
+installed files on every launch and automatically reinstalls the packages and
+session entry (with one administrator prompt) if the boot repair was skipped.
+Inside the Hyprland session a short power-button press
 opens a six-action power menu (Sleep, Restart, Power Off, Return to Game Mode,
 Logout, Cancel), while a long hold stays the hardware force-off; the controller
 bridge (`axyl-deck-input`) gives the Deck buttons, sticks and trackpads their

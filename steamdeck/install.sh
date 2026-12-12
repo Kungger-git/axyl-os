@@ -54,7 +54,9 @@ TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 }
 TARGET_GROUP="$(id -gn "$TARGET_USER")"
 STATE="$TARGET_HOME/.local/state/axyl-deck"
-CACHE="$TARGET_HOME/.cache/axyl-pacman"
+# Persistent on purpose: a repair after a SteamOS update can reuse the packages
+# without downloading them again.
+CACHE="$TARGET_HOME/.local/share/axyl-deck/pkgcache"
 
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -144,19 +146,144 @@ install_packages() {
         warn "  sudo pacman -Sy"
         die "pacman failed"
     fi
-    as_root rm -rf "$CACHE"
+    log "Packages kept in $CACHE so a later repair can work offline"
 }
 
 # -------------------------------------------------------------------- system ---
-install_system() {
-    log "Installing the SDDM session entry and command symlinks"
-    as_root install -d /usr/share/wayland-sessions /usr/local/bin
-    as_root install -m644 "$SCRIPT_DIR/system/wayland-sessions/axyl-hyprland.desktop" \
-        /usr/share/wayland-sessions/axyl-hyprland.desktop
-    local name
-    for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch; do
-        as_root ln -sf "$TARGET_HOME/.local/bin/$name" "/usr/local/bin/$name"
+install_sddm_config() {
+    # SDDM only looks in /usr/local/share/wayland-sessions and
+    # /usr/share/wayland-sessions by default, and both live in the /usr image
+    # that a SteamOS update replaces. The home directory below survives, so add
+    # it to SDDM's search path. /etc is an overlay whose upper directory sits on
+    # /var, so this file survives updates too.
+    local dirs="$TARGET_HOME/.local/share/wayland-sessions"
+    dirs+=",/usr/local/share/wayland-sessions,/usr/share/wayland-sessions"
+    local rendered
+    rendered="$(mktemp)"
+    cat >"$rendered" <<EOF
+# Installed by the Axyl Deck installer. Keeping the session in the home
+# directory means a SteamOS update cannot remove it.
+[Wayland]
+SessionDir=$dirs
+EOF
+    as_root install -d /etc/sddm.conf.d
+    as_root install -m644 "$rendered" /etc/sddm.conf.d/99-axyl-deck.conf
+    rm -f "$rendered"
+}
+
+install_repair_service() {
+    # The boot unit lives in /etc so a SteamOS update cannot remove it. It only
+    # fires when the update replaced /usr and took the packaged binaries with
+    # it; the staged installer then rebuilds the desktop before SDDM starts.
+    local installer="$STATE/tree/steamdeck/install.sh"
+    local script unit
+    script="$(mktemp)"
+    unit="$(mktemp)"
+
+    cat >"$script" <<'EOF'
+#!/usr/bin/env bash
+# Rebuild the Axyl Deck after a SteamOS update replaced /usr.
+# Written by steamdeck/install.sh; /etc survives SteamOS updates.
+set -uo pipefail
+
+TARGET_USER="@TARGET_USER@"
+TARGET_HOME="@TARGET_HOME@"
+STATE="$TARGET_HOME/.local/state/axyl-deck"
+LOG="$STATE/repair.log"
+
+mkdir -p "$STATE"
+exec >>"$LOG" 2>&1
+echo "=== axyl-deck-repair $(date -Is) ==="
+
+if command -v Hyprland >/dev/null 2>&1 || command -v start-hyprland >/dev/null 2>&1; then
+    echo "packages are present; nothing to repair"
+    exit 0
+fi
+
+if command -v nm-online >/dev/null 2>&1; then
+    nm-online -q --timeout=120 && echo "network is online" \
+        || echo "network is not online; trying anyway"
+fi
+
+INSTALLER="@INSTALLER@"
+if [[ ! -x "$INSTALLER" ]]; then
+    echo "missing repair copy: $INSTALLER"
+    exit 0
+fi
+
+"$INSTALLER" --repair --yes --user "$TARGET_USER"
+rc=$?
+echo "=== finished rc=$rc $(date -Is) ==="
+exit "$rc"
+EOF
+
+    cat >"$unit" <<EOF
+[Unit]
+Description=Repair the Axyl Deck desktop after a SteamOS update
+After=NetworkManager.service local-fs.target
+Wants=NetworkManager.service
+RequiresMountsFor=$TARGET_HOME
+Before=sddm.service
+
+[Service]
+Type=oneshot
+ExecStart=/etc/axyl-deck/repair.sh
+TimeoutStartSec=1200
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+    sed -i \
+        -e "s|@TARGET_USER@|$TARGET_USER|g" \
+        -e "s|@TARGET_HOME@|$TARGET_HOME|g" \
+        -e "s|@INSTALLER@|$installer|g" "$script"
+
+    as_root install -d /etc/axyl-deck
+    as_root install -m755 "$script" /etc/axyl-deck/repair.sh
+    as_root install -m644 "$unit" /etc/systemd/system/axyl-deck-repair.service
+    rm -f "$script" "$unit"
+
+    if command -v systemctl >/dev/null 2>&1; then
+        as_root systemctl daemon-reload || warn "could not reload systemd"
+        as_root systemctl enable axyl-deck-repair.service >/dev/null 2>&1 \
+            || warn "could not enable axyl-deck-repair.service"
+    fi
+}
+
+remove_legacy_usr_files() {
+    # Older versions installed into /usr. Drop those copies, otherwise SDDM
+    # lists the same session twice and the links point at files a SteamOS
+    # update is about to delete anyway. /usr can be read-only, so never abort.
+    as_root rm -f /usr/share/wayland-sessions/axyl-hyprland.desktop \
+        || warn "could not remove the legacy /usr session entry"
+    local name link
+    for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk \
+                axyl-powerd axyl-deck-input axyl-deck-launch; do
+        link="/usr/local/bin/$name"
+        [[ -L "$link" ]] || continue
+        [[ "$(readlink "$link")" == "$TARGET_HOME"/* ]] || continue
+        as_root rm -f "$link" || warn "could not remove the legacy $link"
     done
+}
+
+install_system() {
+    log "Installing the session entry, SDDM search path and repair service"
+    local sessions="$TARGET_HOME/.local/share/wayland-sessions"
+    local rendered
+    remove_legacy_usr_files
+    as_root install -d -o "$TARGET_USER" -g "$TARGET_GROUP" "$sessions"
+    rendered="$(mktemp)"
+    # SDDM does not expand $HOME in Exec, so render the absolute path.
+    sed "s|^Exec=.*|Exec=$TARGET_HOME/.local/bin/axyl-hyprland-session|" \
+        "$SCRIPT_DIR/system/wayland-sessions/axyl-hyprland.desktop" >"$rendered"
+    as_root install -m644 -o "$TARGET_USER" -g "$TARGET_GROUP" \
+        "$rendered" "$sessions/axyl-hyprland.desktop"
+    rm -f "$rendered"
+
+    install_sddm_config
+    install_repair_service
 }
 
 # ---------------------------------------------------------------------- user ---
@@ -293,7 +420,12 @@ validate() {
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
-    [[ -f /usr/share/wayland-sessions/axyl-hyprland.desktop ]] || missing+=("session entry")
+    [[ -f "$TARGET_HOME/.local/share/wayland-sessions/axyl-hyprland.desktop" ]] \
+        || missing+=("session entry")
+    [[ -f /etc/sddm.conf.d/99-axyl-deck.conf ]] || missing+=("SDDM session dir")
+    [[ -f /etc/systemd/system/axyl-deck-repair.service ]] \
+        || missing+=("repair service")
+    [[ -x /etc/axyl-deck/repair.sh ]] || missing+=("repair script")
     if command -v Hyprland >/dev/null 2>&1 || command -v start-hyprland >/dev/null 2>&1; then :; else
         missing+=("hyprland binary")
     fi
@@ -336,9 +468,11 @@ user_phase() {
 if [[ $EUID -eq 0 ]]; then
     if [[ "${AXYL_USER_PHASE:-0}" != "1" ]]; then
         [[ $USER_ONLY -eq 0 ]] || die "--user-only cannot be used as root without --user handling"
-        disable_readonly
-        trap restore_readonly EXIT
-        [[ $SKIP_PACKAGES -eq 1 ]] || install_packages
+        if [[ $SKIP_PACKAGES -eq 0 ]]; then
+            disable_readonly
+            trap restore_readonly EXIT
+            install_packages
+        fi
         install_system
         log "Switching to $TARGET_USER for the user configuration"
         user_args=(--user-only --yes --user "$TARGET_USER")
@@ -355,9 +489,11 @@ fi
 
 if [[ $USER_ONLY -eq 0 ]]; then
     command -v sudo >/dev/null 2>&1 || die "sudo is required for packages and the session entry"
-    disable_readonly
-    trap restore_readonly EXIT
-    [[ $SKIP_PACKAGES -eq 1 ]] || install_packages
+    if [[ $SKIP_PACKAGES -eq 0 ]]; then
+        disable_readonly
+        trap restore_readonly EXIT
+        install_packages
+    fi
     install_system
 fi
 

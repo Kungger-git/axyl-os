@@ -43,9 +43,13 @@ if command -v pkill >/dev/null 2>&1; then
     done
 fi
 
-echo "==> Removing the Axyl session entry and command symlinks"
+echo "==> Removing the Axyl session entry and SDDM search path"
 as_root rm -f /usr/share/wayland-sessions/axyl-hyprland.desktop
+as_root rm -f "$TARGET_HOME/.local/share/wayland-sessions/axyl-hyprland.desktop"
+rmdir "$TARGET_HOME/.local/share/wayland-sessions" 2>/dev/null || true
+as_root rm -f /etc/sddm.conf.d/99-axyl-deck.conf
 
+# Older versions linked the commands into /usr/local/bin; clean those up too.
 for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch; do
     link="/usr/local/bin/$name"
     if [[ -L "$link" ]]; then
@@ -55,6 +59,16 @@ for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axy
         fi
     fi
 done
+
+echo "==> Removing the boot repair service"
+if command -v systemctl >/dev/null 2>&1; then
+    as_root systemctl disable --now axyl-deck-repair.service >/dev/null 2>&1 || true
+fi
+as_root rm -f /etc/systemd/system/axyl-deck-repair.service /etc/axyl-deck/repair.sh
+as_root rmdir /etc/axyl-deck 2>/dev/null || true
+if command -v systemctl >/dev/null 2>&1; then
+    as_root systemctl daemon-reload >/dev/null 2>&1 || true
+fi
 
 echo "==> Removing the desktop application files"
 rm -f "$TARGET_HOME/.local/share/applications/axyl-switch.desktop"
@@ -93,7 +107,7 @@ if [[ $PURGE -eq 1 ]]; then
           "$STATE"/power.log "$STATE"/power.log.1 "$STATE"/power.lock \
           "$STATE"/input.log "$STATE"/input.log.1 "$STATE"/input.lock \
           "$STATE"/launcher.log "$STATE"/launcher.lock \
-          "$STATE"/packages-before.txt
+          "$STATE"/repair.log "$STATE"/packages-before.txt
 fi
 
 echo

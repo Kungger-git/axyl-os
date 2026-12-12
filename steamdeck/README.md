@@ -18,8 +18,9 @@ pill and physical control does, with diagrams.
 - Installs `hyprland`, `waybar`, `foot`, `rofi`, `mako`, `hyprlock`, `hypridle`,
   portals, Deck input/OSK helpers and fonts from the **SteamOS repositories**
   with `pacman -S --needed` (never `-Syu`, never a downgrade).
-- Adds the `axyl-hyprland.desktop` Wayland session and symlinks the commands into
-  `/usr/local/bin`.
+- Registers the `axyl-hyprland.desktop` Wayland session in
+  `~/.local/share/wayland-sessions/` and adds that directory to SDDM through
+  `/etc/sddm.conf.d/99-axyl-deck.conf`. No Axyl-owned file lives in `/usr`.
 - Copies the shared `skel/` desktop config, then overlays the Deck profile from
   `steamdeck/config/`: 1280x800 landscape monitor, touchpad/gesture tuning and
   1280x800 Foot/Rofi profiles. `render.py` draws a compact, theme-aware Waybar
@@ -39,10 +40,12 @@ pill and physical control does, with diagrams.
 - Carries the four Axyl designs from `master` (`ember`, `glacier`, `amber`,
   `violet`); `SUPER + SHIFT + T` previews them live and `themes.py set <name>`
   persists one. The look stays inside the Hyprland session.
-- Stages a self-contained repair tree at `~/.local/state/axyl-deck/tree/` so the
-  launcher and the app can re-apply the setup after a SteamOS update. The
-  installer also refreshes the pacman database when a SteamOS update resets it,
-  so the first launch downloads and reinstalls the missing packages.
+- Stages a self-contained repair tree at `~/.local/state/axyl-deck/tree/` and
+  installs `/etc/systemd/system/axyl-deck-repair.service`, which rebuilds the
+  desktop at boot whenever a SteamOS update replaced `/usr`. The installer also
+  refreshes the pacman database when the update resets it, and keeps the
+  downloaded packages in `~/.local/share/axyl-deck/pkgcache` so a later repair
+  can reuse them.
 
 KDE's configuration is left untouched and `DefaultLoginMode` is never changed.
 
@@ -90,23 +93,36 @@ saved to `packages-before.txt`.
 
 ### Automatic repair after a SteamOS update
 
-SteamOS updates replace `/usr`, which removes the Hyprland packages,
-`/usr/local/bin` symlinks, the SDDM session entry and pacman's local database.
-The **Axyl Deck** desktop icon now runs `axyl-deck-launch`, so this is recovered
-on the next click:
+SteamOS updates replace `/usr`, which removes the packaged binaries (Hyprland,
+Waybar, Foot, Rofi, Mako, …) and pacman's local database. Nothing Axyl itself
+adds lives there, so the session entry, the SDDM configuration, the launcher and
+every dotfile survive. Two layers rebuild the packages:
 
-1. The launcher checks the user binaries, Hyprland configuration, session entry,
-   `/usr/local/bin` links and the package commands.
+- **At boot:** `/etc/systemd/system/axyl-deck-repair.service` runs
+  `/etc/axyl-deck/repair.sh` before SDDM starts. The script exits immediately
+  while Hyprland is installed; after an update it waits up to two minutes for
+  the network and runs the staged installer (`--repair --yes`). The log is
+  `~/.local/state/axyl-deck/repair.log`.
+- **On demand:** the **Axyl Deck** desktop icon runs `axyl-deck-launch`, so a
+  missed or failed boot repair is recovered on the next click:
+
+1. The launcher checks the user binaries, Hyprland configuration, session
+   entry, `/etc/sddm.conf.d/99-axyl-deck.conf`, the repair unit and the package
+   commands.
 2. If anything is missing it runs the staged installer (`--repair`, and
    `--no-packages` when the packages are still present). `pkexec` shows the KDE
    administrator prompt; no terminal is needed.
 3. The installer temporarily disables the SteamOS read-only root, syncs the
    repositories and reinitializes the pacman keyring if the update reset them,
    reinstalls the packages with `pacman -S --needed`, restores the session entry
-   and links, re-renders the theme, and enables the read-only root again.
-4. The launcher re-checks the result and opens the app. Progress is written to
-   `~/.local/state/axyl-deck/launcher.log` and a notification appears on the
-   desktop.
+   and re-renders the theme, then enables the read-only root again.
+
+The launcher re-checks the result and opens the app. Progress is written to
+`~/.local/state/axyl-deck/launcher.log` and a notification appears on the
+desktop.
+
+The downloaded packages stay in `~/.local/share/axyl-deck/pkgcache`; delete that
+directory by hand if you want the space back.
 
 Check the state without changing anything:
 
@@ -327,15 +343,17 @@ On the LCD Deck only TDP, CPU governor and fan control are exposed through
 
 ## Updates, space and rollback
 
-- **SteamOS updates** rewrite `/usr` and the SDDM session list. The **Axyl Deck**
-  desktop icon repairs this automatically on the next launch, including a
-  package reinstall. You can also run `./install.sh --repair` (or **Repair** in
-  the app, which uses `pkexec`). User configuration under `~/.config` is
-  untouched by updates.
-- **pacman cache:** packages are downloaded to `~/.cache/axyl-pacman` and removed
-  after the transaction, because `/` is small. The SteamOS database lives in
-  `/usr/lib/holo/pacmandb`; the installer syncs it and reinitializes the keyring
-  only when a SteamOS update has reset them, and never upgrades existing
+- **SteamOS updates** rewrite `/usr`. The `axyl-deck-repair.service` boot unit
+  reinstalls the packages before SDDM starts, and the **Axyl Deck** desktop icon
+  (`axyl-deck-launch`, or **Repair** in the app) is the fallback. The session
+  entry and SDDM search path live in `~/.local/share/wayland-sessions` and
+  `/etc`, so the update cannot remove them. User configuration under `~/.config`
+  is untouched.
+- **pacman cache:** packages are downloaded to
+  `~/.local/share/axyl-deck/pkgcache` and kept so a later repair can reuse them;
+  delete that directory by hand to reclaim the space. The SteamOS database lives
+  in `/usr/lib/holo/pacmandb`; the installer syncs it and reinitializes the
+  keyring only when a SteamOS update has reset them, and never upgrades existing
   packages.
 - **Uninstall** (packages are kept, since other sessions may use them):
 

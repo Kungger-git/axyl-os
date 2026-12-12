@@ -36,6 +36,9 @@ LOG = STATE / "switch.log"
 HYPR_SESSION = "axyl-hyprland.desktop"
 GAME_SESSION = "gamescope-wayland.desktop"
 HYPR_CONFIG = HOME / ".config/hypr"
+# Both live outside /usr so a SteamOS update cannot remove them.
+HYPR_SESSION_ENTRY = HOME / ".local/share/wayland-sessions" / HYPR_SESSION
+SDDM_CONFIG = Path("/etc/sddm.conf.d/99-axyl-deck.conf")
 INSTALLER = STATE / "tree/steamdeck/install.sh"
 
 # Over ssh the session environment is missing, and hyprctl cannot find the
@@ -175,8 +178,10 @@ def hypr_problems() -> list[str]:
     problems: list[str] = []
     if not (have("Hyprland") or have("start-hyprland")):
         problems.append("hyprland package")
-    if not Path("/usr/share/wayland-sessions/%s" % HYPR_SESSION).is_file():
+    if not HYPR_SESSION_ENTRY.is_file():
         problems.append("session entry")
+    if not SDDM_CONFIG.is_file():
+        problems.append("SDDM session dir")
     if not (HYPR_CONFIG / "hyprland.lua").is_file():
         problems.append("Hyprland config")
     for binary in ("waybar", "foot", "rofi"):
