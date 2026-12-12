@@ -83,6 +83,13 @@ STICK_PRESS = 10000
 STICK_RELEASE = 7000
 PAD_SCALE = 0.011
 PAD_MAX_STEP = 24.0
+# The pads report at ~250 Hz with a few hundred units of contact noise; an
+# unfiltered delta turns that into visible cursor vibration. Smooth the pad
+# position and carry sub-pixel motion over between reports.
+PAD_ALPHA = 0.15
+# Contact noise stays well below this many pad units; motion only starts after
+# the finger has moved this far from its anchor, then tracks 1:1.
+PAD_GATE = 300.0
 HYPR_POLL = 2.0
 HYPR_MISSES = 3
 OPEN_RETRY = 2.0
@@ -339,7 +346,7 @@ class Bridge:
             "lstick": None,
             "rstick": None,
         }
-        self.pads: dict[str, tuple[int, int] | None] = {
+        self.pads: dict[str, dict[str, float] | None] = {
             "left": None,
             "right": None,
         }
@@ -395,20 +402,51 @@ class Bridge:
             self._set_key(code, "%s:%s" % (name, candidate), direction == candidate)
 
     def _trackpad(self, name: str, x: int, y: int, touched: bool) -> None:
-        last = self.pads[name]
         if not touched:
             self.pads[name] = None
             return
-        if last is not None:
-            # Raw pad X grows to the user's right and raw Y grows upward, while
-            # REL_Y grows downward, so only the vertical delta is negated.
-            dx = (x - last[0]) * PAD_SCALE
-            dy = (last[1] - y) * PAD_SCALE
-            dx = max(-PAD_MAX_STEP, min(PAD_MAX_STEP, dx))
-            dy = max(-PAD_MAX_STEP, min(PAD_MAX_STEP, dy))
-            if abs(dx) >= 1.0 or abs(dy) >= 1.0:
-                self.mouse.move(int(round(dx)), int(round(dy)))
-        self.pads[name] = (x, y)
+        state = self.pads[name]
+        if state is None:
+            self.pads[name] = {
+                "x": float(x),
+                "y": float(y),
+                "ax": float(x),
+                "ay": float(y),
+                "dx": 0.0,
+                "dy": 0.0,
+            }
+            return
+        state["x"] += (x - state["x"]) * PAD_ALPHA
+        state["y"] += (y - state["y"]) * PAD_ALPHA
+        # Raw pad X grows to the user's right and raw Y grows upward, while
+        # REL_Y grows downward, so only the vertical step is negated. Motion
+        # inside the gate is contact noise; past it the finger tracks 1:1.
+        step_x = state["x"] - state["ax"]
+        step_y = state["ay"] - state["y"]
+        if abs(step_x) > PAD_GATE:
+            shift = PAD_GATE if step_x > 0 else -PAD_GATE
+            state["ax"] = state["x"] - shift
+            state["dx"] += (step_x - shift) * PAD_SCALE
+        if abs(step_y) > PAD_GATE:
+            shift = PAD_GATE if step_y > 0 else -PAD_GATE
+            state["ay"] = state["y"] + shift
+            state["dy"] += (step_y - shift) * PAD_SCALE
+        mx = int(state["dx"])
+        my = int(state["dy"])
+        if not mx and not my:
+            return
+        limit = int(PAD_MAX_STEP)
+        if mx > limit or mx < -limit:
+            mx = limit if mx > 0 else -limit
+            state["dx"] = 0.0
+        else:
+            state["dx"] -= mx
+        if my > limit or my < -limit:
+            my = limit if my > 0 else -limit
+            state["dy"] = 0.0
+        else:
+            state["dy"] -= my
+        self.mouse.move(mx, my)
 
     def _edge(self, name: str, down: bool) -> bool:
         was = self.previous.get(name, False)
