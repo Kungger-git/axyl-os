@@ -25,8 +25,9 @@ backend() {
     return 1
 }
 
-# The session bus belongs to dbus-run-session, so recover its address from the
-# compositor when this runs outside the session (ssh, cron, a stray shell).
+# Recover the session bus address from the compositor when this runs outside
+# the session (ssh, cron, a stray shell). Inside the session it is already set
+# by pam_systemd / axyl-hyprland-session.
 session_bus() {
     if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] &&
         gdbus call --session -d "$BUS_NAME" -o "$BUS_OBJECT" \

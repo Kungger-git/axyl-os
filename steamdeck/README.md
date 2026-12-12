@@ -142,8 +142,11 @@ and **Steam in silent mode**.
 
 The primary way out is the **Return to Game Mode** button in the Axyl Deck app
 (or `SUPER + SHIFT + Escape`). It closes Steam and switches back through
-`steamosctl`; if SDDM does not pick the change up, the app ends the desktop
-session so SDDM re-reads its config.
+`steamosctl`. The app always reaches the SteamOS manager on the systemd user
+bus, so the switch is handled by SteamOS itself: it does not ask for a password
+and does not restart SDDM behind a live compositor (which left Game Mode on a
+black screen). If SDDM does not pick a desktop-session change up, the app ends
+the current desktop session so SDDM re-reads its config.
 
 ```bash
 axyl-switch game --yes
@@ -280,8 +283,8 @@ client. Wayland windows, the compositor, Rofi and Waybar see only the bridge.
 
 `squeekboard` only raises itself for a client that announces `text-input-v3`, and
 Rofi never does, so `axyl-osk` toggles it through its D-Bus API
-(`sm.puri.OSK0` / `SetVisible`). It also starts the keyboard and recovers the
-session bus from the compositor when invoked outside the session.
+(`sm.puri.OSK0` / `SetVisible`). Inside the session it uses the pam_systemd user
+bus; outside the session it recovers the bus address from the compositor.
 
 The SteamOS `squeekboard` package ships the binary without layout data, so the
 installer copies a vendored `us.yaml` to

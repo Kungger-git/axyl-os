@@ -191,8 +191,9 @@ Entry points:
 - `steamdeck/bin/axyl-switch` — GTK3 app **and** CLI (`hyprland`, `kde`, `game`,
   `steam`, `terminal`, `keyboard`, `controls`, `status`, `logs`, `setup`).
 - `steamdeck/bin/axyl-hyprland-session` — SDDM session wrapper; sets the Qt/
-  Wayland env, renders the palette, and execs `dbus-run-session -- start-hyprland`
-  (falling back to `Hyprland`).
+  Wayland env, renders the palette, pins `DBUS_SESSION_BUS_ADDRESS` to the
+  systemd user bus and execs `start-hyprland` (falling back to `Hyprland`; a
+  private `dbus-run-session` bus is created only when no user bus exists).
 - `steamdeck/bin/axyl-deck` — TDP/governor/fan via `steamosctl`, brightness via
   `brightnessctl`, volume via `wpctl`, plus `files`/`screenshot`.
 - `steamdeck/bin/axyl-osk` — squeekboard/wvkbd toggle.
@@ -212,14 +213,22 @@ ttf-jetbrains-mono ttf-nerd-fonts-symbols polkit-kde-agent`.
 
 **Session switching is one-shot.** `axyl-switch` uses
 `steamosctl switch-to-desktop-mode <session>` / `switch-to-game-mode` and never
-changes `DefaultLoginMode`, so a reboot returns to Game Mode. `ensure_switch()`
-waits for the target session; if a Hyprland/KDE session does not change it ends
-that session (`hyprctl dispatch 'hl.dsp.exit()'` or `loginctl terminate-session`)
-so SDDM re-reads the temporary config. It never terminates a Game Mode session
-(SteamOS restarts SDDM itself when leaving Game Mode). The fallback path
-temporarily disables the read-only root, writes
-`/etc/sddm.conf.d/zzt-holo-temp-login.conf`, restarts SDDM, and restores the
-read-only root through an `EXIT` trap.
+changes `DefaultLoginMode`, so a reboot returns to Game Mode. Every invocation
+pins `DBUS_SESSION_BUS_ADDRESS` to `$XDG_RUNTIME_DIR/bus` when that socket
+exists: the `com.steampowered.SteamOSManager1` user service that `steamosctl`
+calls lives only on the systemd user bus, so a private `dbus-run-session` bus
+makes every switch fail (and used to fall through to a `pkexec` password
+prompt).
+`current_session()` trusts logind (`loginctl show-session -p Desktop`) before the
+inherited `XDG_CURRENT_DESKTOP`, which otherwise still says Hyprland after a
+switch begins. `ensure_switch()` waits for the target session; if a Hyprland/KDE
+session does not change it ends that session (`hyprctl dispatch
+'hl.dsp.exit()'`, else `loginctl terminate-session`) so SDDM re-reads the
+temporary config. A Game Mode target is never terminated (SteamOS restarts SDDM
+itself). The fallback path temporarily disables the read-only root, writes
+`/etc/sddm.conf.d/zzt-holo-temp-login.conf`, restores the read-only root through
+an `EXIT` trap and ends the current session so the running SDDM starts the
+requested one; it only uses `sudo -n` and never opens a password prompt.
 
 `steamdeck/config/hypr/conf/device.lua` is loaded last by
 `skel/.config/hypr/hyprland.lua` via `pcall(require, "conf.device")`. It sets the
@@ -247,9 +256,9 @@ ships.
 
 **On-screen keyboard:** squeekboard only raises itself for a `text-input-v3`
 client, and Rofi never does, so `axyl-osk` toggles it through its D-Bus API
-(`sm.puri.OSK0`, `/sm/puri/OSK0`, `SetVisible`). It recovers
-`DBUS_SESSION_BUS_ADDRESS` from `/proc/<Hyprland>/environ` because the session
-bus comes from `dbus-run-session`. The SteamOS `squeekboard` package ships no
+(`sm.puri.OSK0`, `/sm/puri/OSK0`, `SetVisible`). Inside the session it uses the
+pam_systemd user bus; outside it recovers `DBUS_SESSION_BUS_ADDRESS` from
+`/proc/<Hyprland>/environ`. The SteamOS `squeekboard` package ships no
 layout data, so `share/squeekboard/us.yaml` is installed to
 `~/.local/share/squeekboard/keyboards/us.yaml`; without it the keyboard is blank.
 

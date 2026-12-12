@@ -41,7 +41,14 @@ INSTALLER = STATE / "tree/steamdeck/install.sh"
 # Over ssh the session environment is missing, and hyprctl cannot find the
 # compositor without these. Stale instance directories from earlier sessions
 # stay behind, so pick the newest one that still has a live socket.
-os.environ.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid())
+RUNTIME_DIR = os.environ.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid())
+USER_BUS = Path(RUNTIME_DIR) / "bus"
+if USER_BUS.is_socket():
+    # SteamOSManager1 (the service behind steamosctl) lives on the systemd
+    # user bus, not on a private bus from dbus-run-session. Always talk to it
+    # there so a stale or nested session address cannot force the root
+    # fallback and its password prompt.
+    os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=%s" % USER_BUS
 if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
     try:
         instances = [
@@ -98,32 +105,37 @@ class SwitchError(RuntimeError):
 
 
 # ------------------------------------------------------------------ session ---
-def current_session() -> str:
-    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
-    if "hyprland" in desktop:
+def desktop_kind(value: str) -> str | None:
+    value = (value or "").lower()
+    if "hyprland" in value:
         return "hyprland"
-    if "kde" in desktop or "plasma" in desktop:
+    if "kde" in value or "plasma" in value:
         return "kde"
-    if "gamescope" in desktop:
+    if "gamescope" in value:
         return "game"
-    # logind knows the graphical session even when this runs over ssh.
+    return None
+
+
+def current_session() -> str:
+    # logind is authoritative. The environment this process inherited still
+    # says Hyprland after the switch starts, so checking it first made
+    # ensure_switch() believe the switch never happened and end the session
+    # that had just started (a black screen in Game Mode).
     session_id = display_session_id()
     if session_id:
         result = run(
             ["loginctl", "show-session", session_id, "-p", "Desktop", "--value"]
         )
-        value = (result.stdout or "").strip().lower()
-        if "hyprland" in value:
-            return "hyprland"
-        if "kde" in value or "plasma" in value:
-            return "kde"
-        if "gamescope" in value:
-            return "game"
+        found = desktop_kind((result.stdout or "").strip())
+        if found:
+            return found
     if run(["pgrep", "-x", "Hyprland"]).returncode == 0:
         return "hyprland"
+    if run(["pgrep", "-x", "gamescope"]).returncode == 0:
+        return "game"
     if run(["pgrep", "-x", "plasmashell"]).returncode == 0:
         return "kde"
-    return "unknown"
+    return desktop_kind(os.environ.get("XDG_CURRENT_DESKTOP", "")) or "unknown"
 
 
 def session_label(name: str) -> str:
@@ -206,8 +218,8 @@ def display_session_id() -> str:
 def leave_session() -> None:
     """End the graphical session so SDDM re-reads its autologin config."""
     if run(["pgrep", "-x", "Hyprland"]).returncode == 0 and have("hyprctl"):
-        run(["hyprctl", "dispatch", "hl.dsp.exit()"], timeout=15)
-        return
+        if run(["hyprctl", "dispatch", "hl.dsp.exit()"], timeout=15).returncode == 0:
+            return
     session_id = display_session_id()
     if session_id:
         run(["loginctl", "terminate-session", session_id], timeout=15)
@@ -226,16 +238,22 @@ def ensure_switch(target: str, timeout: float = 5.0) -> None:
             return
         time.sleep(0.5)
     now = current_session()
-    if now in ("hyprland", "kde") and now != target:
+    if target != "game" and now in ("hyprland", "kde") and now != target:
         log("session did not change; ending it so SDDM re-reads the config")
         leave_session()
 
 
 def fallback_login(session: str) -> bool:
-    """SteamOS temporary SDDM autologin; removed on the next boot."""
+    """SteamOS temporary SDDM autologin; removed on the next boot.
+
+    Only the non-interactive sudo path is used: a polkit prompt from a GUI
+    switch is indistinguishable from the switch itself failing. If the write
+    is not allowed, report the failure and let the user run the command from a
+    terminal instead of silently asking for a password.
+    """
     # SteamOS re-enables the read-only root on every update, but the fallback
     # must write /etc/sddm.conf.d. Temporarily disable it and restore it on
-    # exit, including when the write or the SDDM restart fails.
+    # exit, including when the write fails.
     script = (
         "set -e; rw=0; "
         "if command -v steamos-readonly >/dev/null 2>&1 "
@@ -243,14 +261,15 @@ def fallback_login(session: str) -> bool:
         "steamos-readonly disable; rw=1; fi; "
         "trap '[ \"$rw\" = 0 ] || steamos-readonly enable' EXIT; "
         'printf "[Autologin]\\nSession=%s\\n" '
-        "> /etc/sddm.conf.d/zzt-holo-temp-login.conf; "
-        "systemctl restart sddm" % session
+        "> /etc/sddm.conf.d/zzt-holo-temp-login.conf" % session
     )
-    if run(["sudo", "-n", "sh", "-c", script], timeout=60).returncode == 0:
-        return True
-    if have("pkexec"):
-        return run(["pkexec", "sh", "-c", script], timeout=300).returncode == 0
-    return False
+    if run(["sudo", "-n", "sh", "-c", script], timeout=60).returncode != 0:
+        return False
+    # Do not restart SDDM while the current compositor holds the DRM master:
+    # the new session would come up behind it to a black screen. Ending the
+    # session lets the running SDDM start the requested one instead.
+    leave_session()
+    return True
 
 
 def switch_to(session: str, fallback: str | None = None) -> None:
@@ -307,7 +326,9 @@ def switch_game() -> None:
     if fallback_login(GAME_SESSION):
         return
     raise SwitchError(
-        "SteamOS refused the switch to Game Mode.\n%s" % (detail or "no details")
+        "SteamOS refused the switch to Game Mode.\n%s\n\n"
+        "Run 'axyl-switch logs' for details, then 'axyl-switch game' from a "
+        "terminal." % (detail or "no details")
     )
 
 

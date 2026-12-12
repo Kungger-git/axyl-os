@@ -44,7 +44,22 @@ if [[ -x "$HOME/.config/theme/render.py" ]]; then
     "$HOME/.config/theme/render.py" || true
 fi
 
+# The SteamOS session manager (steamosctl) only exists on the systemd user bus
+# that pam_systemd provides. A private bus from dbus-run-session hides it, so
+# every session switch failed and fell back to a password prompt. Reuse the
+# systemd bus and only create a private one when it is genuinely absent.
+USER_BUS="$XDG_RUNTIME_DIR/bus"
+if [[ -S "$USER_BUS" ]]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$USER_BUS"
+fi
+
 if command -v start-hyprland >/dev/null 2>&1; then
+    if [[ -S "$USER_BUS" ]]; then
+        exec start-hyprland
+    fi
     exec dbus-run-session -- start-hyprland
+fi
+if [[ -S "$USER_BUS" ]]; then
+    exec Hyprland
 fi
 exec dbus-run-session -- Hyprland
