@@ -80,9 +80,13 @@ axyl-switch game --yes      # back to Steam Game Mode
 Switching is one-shot through `steamosctl`, so `DefaultLoginMode` is never
 changed. The installer keeps KDE's configuration intact, backs up every
 overwritten user file, and stages a repair tree so the setup can be re-applied
-after a SteamOS update. See `steamdeck/README.md` for controls, the on-screen
-keyboard, hardware controls, and uninstall, and `steamdeck/CONTROLS.md` for a
-diagrammed guide to every button.
+after a SteamOS update. Inside the Hyprland session a short power-button press
+opens a six-action power menu (Sleep, Restart, Power Off, Return to Game Mode,
+Logout, Cancel), while a long hold stays the hardware force-off; the remaining
+Deck buttons use the documented Steam Input desktop layout. See
+`steamdeck/README.md` for controls, the on-screen keyboard, hardware controls,
+and uninstall, and `steamdeck/CONTROLS.md` for a diagrammed guide to every
+button.
 
 ### Flash to USB
 

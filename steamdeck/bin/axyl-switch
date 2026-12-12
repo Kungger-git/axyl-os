@@ -879,7 +879,7 @@ combobox button { background-color: %(bg_elem)s; color: %(fg)s; }
             view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
             buffer = view.get_buffer()
             text = []
-            for path in (LOG, STATE / "session.log"):
+            for path in (LOG, STATE / "session.log", STATE / "power.log"):
                 if path.is_file():
                     lines = path.read_text(errors="replace").splitlines()[-300:]
                     text.append("== %s ==" % path)
@@ -933,10 +933,14 @@ def cli_status() -> int:
 
 
 def cli_logs() -> int:
-    if LOG.is_file():
-        print("\n".join(LOG.read_text(errors="replace").splitlines()[-200:]))
-    else:
-        print("No log yet: %s" % LOG)
+    found = False
+    for path in (LOG, STATE / "session.log", STATE / "power.log"):
+        if path.is_file():
+            print("== %s ==" % path)
+            print("\n".join(path.read_text(errors="replace").splitlines()[-200:]))
+            found = True
+    if not found:
+        print("No logs yet in %s" % STATE)
     return 0
 
 

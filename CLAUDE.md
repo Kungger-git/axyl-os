@@ -122,10 +122,10 @@ docker/
 steamdeck/                            ← Axyl Hyprland desktop payload for stock SteamOS (steam-deck branch)
   install.sh, uninstall.sh            ← package + session + user install / removal
   CONTROLS.md                         ← visual guide: app buttons, Waybar, physical controls
-  bin/{axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk}
+  bin/{axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd}
   config/{hypr/conf/device.lua,waybar,rofi,foot}
   system/{wayland-sessions,applications}/*.desktop, system/axyl-deck.svg
-  assets/{axyl-deck-app,deck-controls,waybar,session-flow}.svg  ← diagrams for CONTROLS.md
+  assets/{axyl-deck-app,deck-controls,power-menu,waybar,session-flow}.svg  ← diagrams for CONTROLS.md
   share/squeekboard/us.yaml           ← vendored squeekboard layout (missing on SteamOS)
 build.sh                              ← assembles profile, builds image, runs mkarchiso
 flash.sh                              ← USB-only ISO writer with checksum verification
@@ -184,6 +184,10 @@ Entry points:
 - `steamdeck/bin/axyl-deck` — TDP/governor/fan via `steamosctl`, brightness via
   `brightnessctl`, volume via `wpctl`, plus `files`/`screenshot`.
 - `steamdeck/bin/axyl-osk` — squeekboard/wvkbd toggle.
+- `steamdeck/bin/axyl-powerd` — power-key daemon for the Hyprland session;
+  `--check` prints the detected device, `--menu` opens the menu once.
+- `steamdeck/config/rofi/powermenu.sh` — Deck overlay of the shared power menu
+  (Sleep, Restart, Power Off, Return to Game Mode, Logout, Cancel).
 
 Installed packages (all from SteamOS repos, filtered by availability):
 `hyprland waybar foot rofi mako hyprlock hypridle grim slurp wl-clipboard
@@ -208,8 +212,11 @@ the touchscreen with it (`input.touchdevice.transform = 3`; the digitizer report
 the same native portrait frame), touchpad tuning, the four-finger workspace
 gesture, and rebinds
 `SUPER + W` (Steam Big Picture) and `SUPER + SHIFT + Escape` (return to Game
-Mode). Because `hl.bind` appends, it first removes the stock binds with
-`pcall(hl.unbind, ...)`. It also autostarts `steam -silent` on `hyprland.start`.
+Mode). It adds the Steam Input desktop targets `SUPER + SHIFT + Z` (Axyl Deck
+app) and `SUPER + Page_Up` / `SUPER + Page_Down` (previous / next workspace).
+Because `hl.bind` appends, it first removes the stock binds with
+`pcall(hl.unbind, ...)`. It also autostarts `axyl-powerd` and `steam -silent` on
+`hyprland.start`.
 
 The Deck profile renders in **`hypr` scope** (`AXYL_RENDER_SCOPE=hypr`, persisted
 in `~/.config/theme/scope`). `render.py` then skips `kdeglobals`, Qt6ct, GTK,
@@ -229,10 +236,23 @@ layout data, so `share/squeekboard/us.yaml` is installed to
 squeekboard is a layer surface, so the OSK cannot appear above it; on a Deck with
 no hardware keyboard that is a lockout. `SUPER + L` shows a notification instead.
 
+**Power button:** `axyl-powerd` listens to the Deck power key only while the
+Hyprland session runs. A press shorter than 2 s opens `powermenu.sh`; longer
+presses are left to the embedded controller, which still forces the Deck off.
+The key shares the internal i8042 keyboard, so the daemon must **not**
+`EVIOCGRAB` it (that would kill the volume and media keys). In Desktop Mode
+`steamos-powerbuttond` is inactive and logind has `HandlePowerKey=ignore`, so
+nothing else acts on the press. Wake presses are detected with
+`CLOCK_BOOTTIME` vs `CLOCK_MONOTONIC` and ignored. `axyl-powerd --check` prints
+the selected device and readability; discovery prefers the internal i8042
+keyboard, then `pmic_pwrkey`, then another udev-tagged device. The daemon exits
+when the Hyprland event socket disappears.
+
 Runtime state is in `~/.local/state/axyl-deck/`: `switch.log`, `session.log`,
-`keyboard.log`, `packages-before.txt`, `tree/` (staged repair copy used by
-`axyl-switch setup`, which runs `pkexec install.sh --repair --yes --user deck`),
-and `backup-*/` (timestamped user-file backups; never deleted by uninstall).
+`keyboard.log`, `power.log`, `power.lock`, `packages-before.txt`, `tree/`
+(staged repair copy used by `axyl-switch setup`, which runs
+`pkexec install.sh --repair --yes --user deck`), and `backup-*/` (timestamped
+user-file backups; never deleted by uninstall).
 
 Pitfalls:
 
@@ -245,6 +265,10 @@ Pitfalls:
 | Switching to Game Mode does nothing | SDDM did not act on the one-shot config | `ensure_switch` ends the desktop session; never kill a Game Mode session |
 | On-screen keyboard blank | squeekboard has no layout data | Ensure `~/.local/share/squeekboard/keyboards/us.yaml` exists |
 | OSK does not appear over Rofi | squeekboard waits for text-input-v3 | Use `axyl-osk toggle` (D-Bus), not auto-show |
+| Power button still suspends or does nothing | `axyl-powerd` is not running, or the device was not found | `axyl-powerd --check`; read `power.log`; `install.sh --repair` |
+| Power menu reopens on wake | the wake press was not recognised as a resume | Keep the `CLOCK_BOOTTIME` check in `axyl-powerd`; reinstall/repair |
+| Grabbing the power key breaks volume/media | the key shares the internal i8042 keyboard | Never `EVIOCGRAB` it; listen only |
+| Deck buttons do nothing in the desktop | Steam Input desktop layout not applied, or Steam not running | Apply **Axyl Desktop**; keep `steam -silent` running |
 | `hyprctl` fails over ssh | session env missing / stale instance dirs | `axyl-switch` sets `XDG_RUNTIME_DIR` and picks the newest live `hypr/*/.socket.sock` |
 | SteamOS update removes the session | updates rewrite `/usr` | `install.sh --repair` (or **Repair** in the app) |
 | `pacman -S` fails on space | `/` is small | Installer uses `~/.cache/axyl-pacman` and deletes it; abort below 350 MB, warn below 600 MB |

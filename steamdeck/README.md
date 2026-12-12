@@ -26,6 +26,9 @@ pill and physical control does, with diagrams.
 - Registers **Axyl Deck**, a GTK3 app (also on the desktop and in Rofi) that
   switches sessions, opens Steam Big Picture, opens a terminal, toggles the
   on-screen keyboard, and exposes the Deck hardware controls.
+- Runs **`axyl-powerd`** inside the Hyprland session: a short power-button press
+  opens a six-action power menu, while a long hold still forces the Deck off
+  through the embedded controller.
 - Renders the opencode palette in **`hypr` scope**, so KDE, Qt6ct, GTK and the
   KDE colour scheme are never restyled.
 - Stages a self-contained repair tree at `~/.local/state/axyl-deck/tree/` so the
@@ -87,8 +90,8 @@ one-shot: `DefaultLoginMode` stays `game`, so a reboot (or a crash) comes back t
 Game Mode.
 
 On first login the session renders the palette, starts Waybar, Mako, the
-clipboard watcher, the polkit agent and **Steam in silent mode** (Steam Input
-gives the Deck buttons and trackpads their mapping).
+clipboard watcher, the polkit agent, the power-key daemon and **Steam in silent
+mode** (Steam Input gives the Deck buttons and trackpads their mapping).
 
 ---
 
@@ -104,6 +107,32 @@ axyl-switch game --yes
 ```
 
 Rebooting also returns to Game Mode.
+
+---
+
+## Power button
+
+While the Axyl Hyprland session is running, `axyl-powerd` listens to the Deck's
+power key.
+
+| Press | Result |
+|---|---|
+| Short press | Themed menu: **Sleep**, **Restart**, **Power Off**, **Return to Game Mode**, **Logout**, **Cancel** |
+| Long hold | The embedded controller forces the Deck off; the daemon does not interfere |
+
+The same menu opens with `SUPER + SHIFT + Q`. The daemon starts on
+`hyprland.start` and exits when the Hyprland event socket disappears, so Game
+Mode and KDE keep their own power behavior.
+
+```bash
+axyl-powerd --check      # detected device, readability and session state
+axyl-powerd --menu       # open the menu once
+```
+
+The power key shares the internal keyboard device, so the daemon reads it
+without grabbing it. In Desktop Mode SteamOS's own power-button daemon is
+inactive and logind has `HandlePowerKey=ignore`, so nothing else acts on the
+short press. Events are logged to `~/.local/state/axyl-deck/power.log`.
 
 ---
 
@@ -141,6 +170,14 @@ button.
 | Trackpads / touchscreen | Pointer and tapping; the touchscreen is rotated to match the panel (`touchdevice.transform = 3`) |
 | Touchpad | Tap-to-click, natural scroll, clickfinger |
 | Four-finger horizontal swipe | Previous / next workspace |
+| D-pad | `SUPER + arrows`: move focus (Steam Input desktop layout) |
+| A / B | Enter / Escape |
+| X | On-screen keyboard |
+| Y | Axyl Deck app |
+| L1 / R1 | Previous / next workspace |
+| L2 / R2 | Right / left mouse click |
+| Power (short press) | Power menu (Sleep / Restart / Power Off / Game Mode / Logout) |
+| Power (long hold) | Hardware force-off through the embedded controller |
 | `SUPER + Return` | Foot terminal |
 | `SUPER + D` | Rofi launcher |
 | `SUPER + A` | Rofi window switcher |
@@ -159,6 +196,32 @@ bind (see below).
 **Steam Input** must be enabled in Steam so the Deck's physical buttons and
 trackpads produce input. Steam runs silently in the background; open Big Picture
 with `SUPER + W` when you want the gamepad UI.
+
+### Steam Input desktop layout
+
+The D-pad, A/B/X/Y, L1/R1 and L2/R2 rows above are not compositor binds: while
+Steam runs, the kernel removes the Deck gamepad device, and Steam Input turns
+those buttons into keyboard and mouse events. Apply this layout once:
+
+1. Open **Steam → Settings → Controller → Desktop Layout → Edit**.
+2. Set the bindings below and save the layout as **Axyl Desktop**.
+3. Keep Steam running in the background (the session starts it with
+   `steam -silent`).
+
+| Deck input | Steam Input binding | Desktop action |
+|---|---|---|
+| D-pad up / down / left / right | Keyboard `Super+Up` / `Super+Down` / `Super+Left` / `Super+Right` | Move focus |
+| A | Keyboard `Enter` | Accept |
+| B | Keyboard `Escape` | Cancel |
+| X | Keyboard `Super+Shift+K` | Toggle the on-screen keyboard |
+| Y | Keyboard `Super+Shift+Z` | Open Axyl Deck |
+| L1 / R1 | Keyboard `Super+Page_Up` / `Super+Page_Down` | Previous / next workspace |
+| L2 / R2 | Mouse right click / left click | Click |
+| View / Menu / Quick Access / Steam | Leave unassigned | Steam UI |
+| Left / right stick | Leave as joystick | Gamepad input |
+
+The touchscreen and both trackpads keep driving the pointer directly and need no
+Steam Input mapping.
 
 ### On-screen keyboard
 
@@ -180,8 +243,8 @@ also makes every other on-screen target reachable with the touchscreen.
 `hyprlock` is a fullscreen window and `squeekboard` is a layer surface, so the
 on-screen keyboard cannot be drawn above the lock screen. On a Deck with no
 hardware keyboard that would be a lockout. `SUPER + L` therefore shows a
-notification instead of locking. Sleep with the power button, or attach a
-keyboard and run `hyprlock` manually if you want to lock.
+notification instead of locking. Short-press the power button and choose
+**Sleep**, or attach a keyboard and run `hyprlock` manually if you want to lock.
 
 ---
 
@@ -223,7 +286,8 @@ On the LCD Deck only TDP, CPU governor and fan control are exposed through
   ./uninstall.sh --purge      # also remove the user config
   ```
 
-  Backups under `~/.local/state/axyl-deck/backup-*` are never deleted.
+  The uninstaller stops `axyl-powerd` before removing its files. Backups under
+  `~/.local/state/axyl-deck/backup-*` are never deleted.
 
 ---
 
@@ -237,9 +301,11 @@ steamdeck/
   bin/axyl-hyprland-session           SDDM session wrapper and environment
   bin/axyl-deck                       TDP/governor/fan/brightness/volume CLI
   bin/axyl-osk                        squeekboard/wvkbd toggle
+  bin/axyl-powerd                     Deck power-key daemon (short press menu)
   config/hypr/conf/device.lua         Deck monitor, input, binds, Steam autostart
   config/waybar/config                compact 1280x800 bar
   config/rofi/config.rasi             touch-friendly launcher
+  config/rofi/powermenu.sh            six-action Deck power menu
   config/foot/foot.ini                compact terminal
   system/wayland-sessions/axyl-hyprland.desktop
   system/applications/axyl-switch.desktop
@@ -254,6 +320,8 @@ Runtime state lives in `~/.local/state/axyl-deck/`:
 | `switch.log` | every switch and `steamosctl` call |
 | `session.log` | Hyprland session output |
 | `keyboard.log` | on-screen keyboard events |
+| `power.log` | power-key presses and menu actions |
+| `power.lock` | PID of the running power-key daemon |
 | `packages-before.txt` | package set at install time |
 | `tree/` | staged copy used by **Repair** |
 | `backup-*` | timestamped user-file backups |

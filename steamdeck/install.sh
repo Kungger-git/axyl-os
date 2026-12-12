@@ -26,7 +26,7 @@ SKIP_PACKAGES=0
 TARGET_USER="${SUDO_USER:-$(id -un)}"
 
 usage() {
-    sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while (($#)); do
@@ -111,7 +111,7 @@ install_system() {
     as_root install -m644 "$SCRIPT_DIR/system/wayland-sessions/axyl-hyprland.desktop" \
         /usr/share/wayland-sessions/axyl-hyprland.desktop
     local name
-    for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk; do
+    for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd; do
         as_root ln -sf "$TARGET_HOME/.local/bin/$name" "/usr/local/bin/$name"
     done
 }
@@ -125,6 +125,7 @@ backup_user() {
         .config/hypr .config/waybar .config/rofi .config/foot .config/theme \
         .config/mako .config/fastfetch .config/kitty \
         .local/bin/axyl-switch .local/bin/axyl-deck .local/bin/axyl-osk \
+        .local/bin/axyl-powerd \
         .local/bin/axyl-hyprland-session .local/bin/screenshot \
         .local/bin/start-audio.sh .local/bin/waybar-battery \
         .local/bin/hypr-effects .local/bin/timer \
@@ -235,6 +236,8 @@ stage_tree() {
 validate() {
     local missing=()
     [[ -x "$TARGET_HOME/.local/bin/axyl-switch" ]] || missing+=("axyl-switch")
+    [[ -x "$TARGET_HOME/.local/bin/axyl-powerd" ]] || missing+=("axyl-powerd")
+    [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
     [[ -f /usr/share/wayland-sessions/axyl-hyprland.desktop ]] || missing+=("session entry")

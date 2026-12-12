@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="660" viewBox="0 0 1000 660" font-family="Inter, 'Segoe UI', sans-serif">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#fab283"/>
+    </marker>
+    <marker id="arrow-red" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e06c75"/>
+    </marker>
+  </defs>
+
+  <rect width="1000" height="660" fill="#0a0a0a"/>
+  <text x="40" y="56" fill="#eeeeee" font-size="26" font-weight="700">Power button</text>
+  <text x="40" y="82" fill="#808080" font-size="15">Short press opens the menu; hold is still the hardware force-off</text>
+
+  <!-- power button -->
+  <circle cx="140" cy="250" r="52" fill="#141414" stroke="#3a3a3a" stroke-width="2"/>
+  <circle cx="140" cy="250" r="42" fill="#1e1e1e"/>
+  <path d="M140 224 v26" stroke="#fab283" stroke-width="6" stroke-linecap="round"/>
+  <path d="M122 238 a25 25 0 1 0 36 0" fill="none" stroke="#fab283" stroke-width="6" stroke-linecap="round"/>
+  <text x="140" y="330" fill="#eeeeee" font-size="15" text-anchor="middle">Power button</text>
+
+  <!-- short press -->
+  <path d="M204 250 H 330" fill="none" stroke="#fab283" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="267" y="238" fill="#fab283" font-size="14" text-anchor="middle">short press</text>
+
+  <!-- long hold -->
+  <path d="M140 314 V 392" fill="none" stroke="#e06c75" stroke-width="3" marker-end="url(#arrow-red)"/>
+  <text x="154" y="360" fill="#e06c75" font-size="14">hold</text>
+  <rect x="48" y="402" width="240" height="74" rx="12" fill="#141414" stroke="#e06c75"/>
+  <text x="168" y="432" fill="#eeeeee" font-size="14" text-anchor="middle">Embedded controller</text>
+  <text x="168" y="454" fill="#e06c75" font-size="14" text-anchor="middle">forces the Deck off</text>
+
+  <!-- rofi window -->
+  <rect x="350" y="100" width="610" height="500" rx="14" fill="#141414" stroke="#2a2a2a" stroke-width="2"/>
+  <rect x="368" y="118" width="574" height="464" rx="10" fill="#0a0a0a" stroke="#484848"/>
+  <rect x="386" y="136" width="538" height="44" rx="8" fill="#141414"/>
+  <text x="404" y="164" fill="#808080" font-size="15">Power</text>
+  <rect x="452" y="146" width="2" height="24" fill="#fab283"/>
+
+  <!-- menu rows -->
+  <g font-size="16">
+    <rect x="386" y="196" width="538" height="52" rx="8" fill="#fab283"/>
+    <text x="410" y="228" fill="#0a0a0a" font-weight="700">Sleep</text>
+    <text x="900" y="228" fill="#0a0a0a" font-size="12" text-anchor="end">loginctl suspend</text>
+
+    <rect x="386" y="258" width="538" height="52" rx="8" fill="#141414"/>
+    <text x="410" y="290" fill="#eeeeee">Restart</text>
+    <text x="900" y="290" fill="#808080" font-size="12" text-anchor="end">loginctl reboot</text>
+
+    <rect x="386" y="320" width="538" height="52" rx="8" fill="#141414"/>
+    <text x="410" y="352" fill="#eeeeee">Power Off</text>
+    <text x="900" y="352" fill="#808080" font-size="12" text-anchor="end">loginctl poweroff</text>
+
+    <rect x="386" y="382" width="538" height="52" rx="8" fill="#141414"/>
+    <text x="410" y="414" fill="#eeeeee">Return to Game Mode</text>
+    <text x="900" y="414" fill="#808080" font-size="12" text-anchor="end">axyl-switch game</text>
+
+    <rect x="386" y="444" width="538" height="52" rx="8" fill="#141414"/>
+    <text x="410" y="476" fill="#eeeeee">Logout</text>
+    <text x="900" y="476" fill="#808080" font-size="12" text-anchor="end">end the session</text>
+
+    <rect x="386" y="506" width="538" height="52" rx="8" fill="#141414"/>
+    <text x="410" y="538" fill="#eeeeee">Cancel</text>
+    <text x="900" y="538" fill="#808080" font-size="12" text-anchor="end">no action</text>
+  </g>
+
+  <text x="40" y="592" fill="#808080" font-size="13">The same menu opens with SUPER + SHIFT + Q.</text>
+  <text x="40" y="616" fill="#808080" font-size="13">Game Mode and KDE are unaffected: the daemon runs only in the Hyprland session.</text>
+  <text x="40" y="640" fill="#808080" font-size="13">Waking the Deck with the power button does not reopen the menu.</text>
+</svg>

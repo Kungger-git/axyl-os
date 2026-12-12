@@ -42,7 +42,7 @@ The **top button changes with the session**:
 | 6 | **Deck Controls** | Opens TDP, brightness, volume, governor and fan controls. |
 | 7 | **Files** | Opens Dolphin. |
 | 8 | **Setup / Repair** | Re-applies packages, the session entry and config. Asks for admin approval. Use after a SteamOS update. |
-| 9 | **Logs** | Shows the switch and session logs. |
+| 9 | **Logs** | Shows the switch, session and power-key logs. |
 
 The status line above the buttons names the current session and says whether
 Hyprland is ready.
@@ -95,57 +95,123 @@ The switch is one-shot: a crash or power cycle always lands in Game Mode.
 | 3 | Right trackpad | Pointer, scroll, tap-to-click |
 | 4 | Left stick | Gamepad input through Steam Input |
 | 5 | Right stick | Gamepad input through Steam Input |
-| 6 | D-pad | Gamepad input through Steam Input |
-| 7 | A / B / X / Y | Gamepad input through Steam Input |
-| 8 | L1 / R1 | Gamepad input through Steam Input |
-| 9 | L2 / R2 | Gamepad input through Steam Input |
-| 10 | View / Menu | Steam Input |
+| 6 | D-pad | `SUPER + arrows`: move focus |
+| 7 | A / B / X / Y | Enter / Escape / on-screen keyboard / Axyl Deck app |
+| 8 | L1 / R1 | Previous / next workspace |
+| 9 | L2 / R2 | Right / left mouse click |
+| 10 | View / Menu | Steam Input (left unassigned) |
 | 11 | Steam / Quick Access | Steam UI |
-| 12 | Power / Volume / Ports | Sleep, hardware volume, dock and headphones |
+| 12 | Power | **Short press:** the power menu. **Long hold:** hardware force-off. |
+| 13 | Volume / Ports | Hardware volume, dock and headphones |
 
-Steam starts silently in Hyprland. **Steam must be running** for the buttons and
-sticks to reach apps through Steam Input. The touchscreen and trackpads drive the
-pointer directly.
+Steam starts silently in Hyprland. **Steam must be running** for the buttons to
+reach apps through Steam Input. The touchscreen and trackpads drive the pointer
+directly.
 
-To use the desktop with only the Deck controls, set up Steam Input's desktop
-layout in **Steam → Settings → Controller**. The on-screen keyboard is the
-reliable way to type.
+To use the desktop with only the Deck controls, apply the Steam Input desktop
+layout in [section 6](#6-power-menu-and-steam-input). The on-screen keyboard is
+the reliable way to type.
 
 ---
 
-## 6. Quick answers
+## 6. Power menu and Steam Input
+
+### A short press on the power button
+
+![Power menu](assets/power-menu.svg)
+
+Only the **Axyl Hyprland** session takes over the power button. Press it briefly
+and the themed menu appears:
+
+| Entry | What it does |
+|---|---|
+| **Sleep** | Suspends the Deck (`loginctl suspend`). The power button wakes it. |
+| **Restart** | Reboots (`loginctl reboot`). |
+| **Power Off** | Shuts down (`loginctl poweroff`). |
+| **Return to Game Mode** | Runs `axyl-switch game --yes`. |
+| **Logout** | Ends the Hyprland session and returns to the greeter. |
+| **Cancel** | Closes the menu without doing anything. |
+
+A **long hold** is not intercepted: the embedded controller forces the Deck off
+exactly as before. Waking the Deck with the power button does not reopen the
+menu.
+
+The same menu is on `SUPER + SHIFT + Q`. Game Mode and KDE keep their own power
+behavior because the daemon only runs inside the Hyprland session.
+
+### Steam Input desktop layout
+
+The Deck's buttons are not compositor keys. While Steam runs, the kernel removes
+the gamepad device, and Steam Input converts each button. Apply this once:
+
+1. Open **Steam → Settings → Controller → Desktop Layout → Edit**.
+2. Set the bindings below and save the layout as **Axyl Desktop**.
+3. Keep Steam running (the session starts it with `steam -silent`).
+
+| Deck input | Steam Input binding | Desktop action |
+|---|---|---|
+| D-pad up / down / left / right | Keyboard `Super+Up` / `Super+Down` / `Super+Left` / `Super+Right` | Move focus |
+| A | Keyboard `Enter` | Accept |
+| B | Keyboard `Escape` | Cancel |
+| X | Keyboard `Super+Shift+K` | Toggle the on-screen keyboard |
+| Y | Keyboard `Super+Shift+Z` | Open Axyl Deck |
+| L1 / R1 | Keyboard `Super+Page_Up` / `Super+Page_Down` | Previous / next workspace |
+| L2 / R2 | Mouse right click / left click | Click |
+| View / Menu / Quick Access / Steam | Leave unassigned | Steam UI |
+| Left / right stick | Leave as joystick | Gamepad input |
+
+The touchscreen and both trackpads need no mapping. If a button does nothing,
+check that Steam is running and that **Axyl Desktop** is the active desktop
+layout.
+
+---
+
+## 7. Quick answers
 
 | I want to… | Do this |
 |---|---|
+| Sleep, restart or power off | Short-press the power button, then pick an entry |
 | Leave Hyprland and play a game | **Return to Steam Game Mode**, or `SUPER + SHIFT + Escape` |
 | Go back to KDE | **Return to KDE Desktop** |
 | Open a terminal | **Terminal**, or `SUPER + Return` |
 | Launch an app | `SUPER + D` (Rofi), or tap **Axyl** then a button |
 | Type without a keyboard | **KB** in Waybar, or `SUPER + SHIFT + K` |
+| Use only the Deck buttons | Apply the **Axyl Desktop** Steam Input layout in section 6 |
 | Change TDP / fan / brightness | **Deck Controls** |
 | Fix things after a SteamOS update | **Setup / Repair** |
 | See what went wrong | **Logs** |
 
 ---
 
-## 7. If something goes wrong
+## 8. If something goes wrong
 
-- **Stuck in Hyprland:** press `SUPER + SHIFT + Escape`, or hold the power button
-  to power off. A reboot returns to Game Mode.
+- **Stuck in Hyprland:** press `SUPER + SHIFT + Escape`, or short-press the power
+  button and choose **Power Off** or **Return to Game Mode**. Hold the power
+  button only if the session is completely frozen; the hardware force-off still
+  works. A reboot returns to Game Mode.
+- **Power button still suspends instead of showing the menu:** the daemon is not
+  listening. Run `axyl-powerd --check` and read
+  `~/.local/state/axyl-deck/power.log`. Re-run **Setup / Repair** if the daemon
+  is missing.
+- **Power menu opens by itself after waking:** the wake press was not detected as
+  a resume. Check the log for `short press`; re-run **Setup / Repair** so the
+  current `axyl-powerd` is installed.
 - **Session missing after a SteamOS update:** open **Axyl Deck** → **Setup / Repair**,
   or run `steamdeck/install.sh --repair`.
 - **On-screen keyboard blank:** the layout file is missing; re-run **Setup / Repair**.
 - **Taps land away from your finger:** the touchscreen rotation was lost. Re-run
   **Setup / Repair**; `device.lua` must keep `input.touchdevice.transform = 3`.
-- **Lock screen:** intentionally disabled. `SUPER + L` explains why; use the power
-  button to sleep instead.
+- **Deck buttons do nothing:** open Steam, confirm **Axyl Desktop** is the active
+  desktop layout, and keep Steam running.
+- **Lock screen:** intentionally disabled. `SUPER + L` explains why; use the
+  power menu → **Sleep** instead.
 
 ---
 
-## 8. Keyboard shortcuts
+## 9. Keyboard shortcuts
 
-These need a keyboard (docked, Bluetooth, or a Steam Input desktop mapping).
-They are the shared Axyl binds.
+These need a keyboard (docked, Bluetooth, or the Steam Input desktop mapping).
+They are the shared Axyl binds plus the three Deck desktop targets.
 
 | Keys | Action |
 |---|---|
@@ -156,6 +222,8 @@ They are the shared Axyl binds.
 | `SUPER + E` | Dolphin |
 | `SUPER + Q` | Close window |
 | `SUPER + SHIFT + K` | On-screen keyboard |
+| `SUPER + SHIFT + Z` | Axyl Deck app |
+| `SUPER + Page_Up` / `SUPER + Page_Down` | Previous / next workspace |
 | `SUPER + SHIFT + Escape` | Return to Game Mode |
 | `SUPER + SHIFT + Q` | Power menu |
 | `SUPER + /` | Keybind cheat sheet |

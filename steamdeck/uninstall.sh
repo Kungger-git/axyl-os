@@ -16,7 +16,7 @@ while (($#)); do
         --purge) PURGE=1 ;;
         --user)  shift; TARGET_USER="${1:-}" ;;
         -h|--help)
-            sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -35,10 +35,16 @@ as_root() {
     if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi
 }
 
+# Stop the power-key daemon before its file and state are removed.
+if command -v pkill >/dev/null 2>&1; then
+    pkill -u "$TARGET_USER" -f "$TARGET_HOME/.local/bin/axyl-powerd" >/dev/null 2>&1 || true
+    pkill -u "$TARGET_USER" -f "/usr/local/bin/axyl-powerd" >/dev/null 2>&1 || true
+fi
+
 echo "==> Removing the Axyl session entry and command symlinks"
 as_root rm -f /usr/share/wayland-sessions/axyl-hyprland.desktop
 
-for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk; do
+for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd; do
     link="/usr/local/bin/$name"
     if [[ -L "$link" ]]; then
         target="$(readlink "$link")"
@@ -72,6 +78,7 @@ if [[ $PURGE -eq 1 ]]; then
     rm -f "$TARGET_HOME"/.local/bin/axyl-switch \
           "$TARGET_HOME"/.local/bin/axyl-deck \
           "$TARGET_HOME"/.local/bin/axyl-osk \
+          "$TARGET_HOME"/.local/bin/axyl-powerd \
           "$TARGET_HOME"/.local/bin/axyl-hyprland-session \
           "$TARGET_HOME"/.local/bin/screenshot \
           "$TARGET_HOME"/.local/bin/start-audio.sh \
@@ -79,6 +86,7 @@ if [[ $PURGE -eq 1 ]]; then
           "$TARGET_HOME"/.local/bin/hypr-effects \
           "$TARGET_HOME"/.local/bin/timer
     rm -f "$STATE"/session.log "$STATE"/switch.log "$STATE"/keyboard.log \
+          "$STATE"/power.log "$STATE"/power.log.1 "$STATE"/power.lock \
           "$STATE"/packages-before.txt
 fi
 
