@@ -11,8 +11,10 @@ log() {
     printf '%s powermenu: %s\n' "$(date -Is)" "$*" >>"$STATE/power.log" 2>/dev/null || true
 }
 
-# A wake press can arrive before the panel has been turned back on.
-hyprctl dispatch dpms on >/dev/null 2>&1 || true
+# A wake press can arrive before the panel has been turned back on. Hyprland
+# parses `hyprctl dispatch` as Lua here, so use the Lua form first.
+hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })' >/dev/null 2>&1 \
+    || hyprctl dispatch dpms on >/dev/null 2>&1 || true
 
 menu() {
     printf '%b\n' \
@@ -36,6 +38,6 @@ case "$chosen" in
     *Restart) log "restart";    loginctl reboot ;;
     *Power\ Off) log "power off"; loginctl poweroff ;;
     *Game\ Mode) log "game mode"; axyl-switch game --yes ;;
-    *Logout)  log "logout";     hyprctl dispatch hl.dsp.exit() ;;
+    *Logout)  log "logout";     hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || hyprctl dispatch exit ;;
     *Cancel)  log "cancel" ;;
 esac
