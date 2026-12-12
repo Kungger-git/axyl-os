@@ -441,8 +441,9 @@ Hyprland **≥ 0.55** is required: if `~/.config/hypr/hyprland.lua` exists it is
 - `hyprland.lua` is only a list of `require()` calls. Each module runs in its own scope, so a syntax error in one does not stop the others.
 - Shared values (terminal, file manager, launcher, modifier) live in `conf/variables.lua`, which returns a table.
 - Colours come from `conf/palette.lua`, which is **generated** — never edit it.
-- Keybinds in `conf/keybinds.lua` all carry a `description`, because `rofi/keybinds.sh` builds the cheat sheet from `hyprctl binds -j`.
+- Keybinds in `conf/keybinds.lua` all carry a `description`, because `rofi/keybinds.sh` builds the cheat sheet from `hyprctl binds` (JSON when it parses, plain text otherwise).
 - `hyprctl keyword` does not work with a Lua config on 0.5x; use `hyprctl eval "hl.config({...})"`. `hypr-effects` tries `eval` first and falls back to keywords for older releases.
+- `hyprctl dispatch <name> <args>` is parsed as Lua too, so plain dispatchers fail (`hl.dispatch(dpms on)` is a syntax error). Pass a Lua expression instead: `hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'`, `hyprctl dispatch 'hl.dsp.exit()'`. Shell scripts and `hypridle.conf` must use this form.
 
 ### Theme engine
 
@@ -502,9 +503,9 @@ Helpers that are **not** auto-started (run them manually or from a bind): `bt-de
 
 ### Rofi scripts
 
-- `rofi/powermenu.sh` — Lock (`hyprlock`), Logout (`hyprctl dispatch exit`), Reboot/Shutdown/Suspend via `loginctl`. Works on systemd and elogind.
+- `rofi/powermenu.sh` — Lock (`hyprlock`), Logout (`hyprctl dispatch 'hl.dsp.exit()'`), Reboot/Shutdown/Suspend via `loginctl`. Works on systemd and elogind.
 - `rofi/services.sh` — toggles Bluetooth, Early OOM, Wi-Fi adapters, and installed services (Docker/SSH/Apache/Proton VPN); plus NetworkManager wait-online (systemd) and the Hyprland effects switch. Detects systemd vs runit at runtime (`/run/systemd/system`), uses `systemctl` or `sv` + `runsvdir` symlinks; root actions via passwordless sudo, else `pkexec`. `--list` prints the menu without opening rofi.
-- `rofi/keybinds.sh` — reads `hyprctl binds -j` and renders the cheat sheet. `--list` prints text.
+- `rofi/keybinds.sh` — reads `hyprctl binds` (JSON, falling back to the plain listing when `hyprctl binds -j` emits malformed JSON for Lua binds) and renders the cheat sheet. `--list` prints text.
 
 ### Effects switch
 
@@ -773,6 +774,8 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | Colours revert after re-login | `palette.lua`, `style.css`, `mako/config`, `hyprlock.conf`, GTK/KDE files are generated | Change `theme/palette.json`, then run `render.py` |
 | Theme picker has no effect | `themes.py set` writes `palette.json` + `cli.json` then re-renders; a render failure restores the old palette | Check `~/.config/opencode/cli.json` and stderr |
 | `hyprctl keyword ...` returns "unknown request" | Lua config on Hyprland 0.5x | Use `hyprctl eval "hl.config({...})"` |
+| `hyprctl dispatch dpms on` / `hyprctl dispatch exit` fail with a Lua syntax error | Lua config parses `dispatch` as Lua | Pass a Lua expression: `hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'`, `hyprctl dispatch 'hl.dsp.exit()'` |
+| Keybind cheat sheet is empty | `hyprctl binds -j` emits malformed JSON for Lua binds | `rofi/keybinds.sh` falls back to plain `hyprctl binds`; keep that fallback |
 | Black screen / no cursor in QEMU | no usable hardware cursor or no EGL render node | `start-hyprland-session` sets `WLR_NO_HARDWARE_CURSORS=1`; pass `-device virtio-vga-gl -display gtk,gl=on`; only VMs without `/dev/dri/renderD128` fall back to `WLR_RENDERER=pixman` |
 | Waybar battery pill missing | `waybar-battery` prints empty text for an absent pack and Waybar hides empty custom modules | Expected on single-battery machines; `BAT1` reappears on hotplug |
 | No clipboard history | `wl-paste --watch cliphist store` not running | It is in `conf/autostart.lua`; restart the session or run it manually |

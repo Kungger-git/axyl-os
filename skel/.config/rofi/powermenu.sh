@@ -16,7 +16,7 @@ chosen="$(menu | rofi -dmenu -no-custom -p "  Power Menu" \
 
 case "$chosen" in
     *Lock)     hyprlock ;;
-    *Logout)   hyprctl dispatch exit ;;
+    *Logout)   hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || hyprctl dispatch exit ;;
     *Reboot)   loginctl reboot ;;
     *Shutdown) loginctl poweroff ;;
     *Suspend)  loginctl suspend ;;
