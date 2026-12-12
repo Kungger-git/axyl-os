@@ -21,8 +21,10 @@ pill and physical control does, with diagrams.
 - Adds the `axyl-hyprland.desktop` Wayland session and symlinks the commands into
   `/usr/local/bin`.
 - Copies the shared `skel/` desktop config, then overlays the Deck profile from
-  `steamdeck/config/`: 1280x800 landscape monitor, touchpad/gesture tuning,
-  compact Waybar, and 1280x800 Foot/Rofi profiles.
+  `steamdeck/config/`: 1280x800 landscape monitor, touchpad/gesture tuning and
+  1280x800 Foot/Rofi profiles. `render.py` draws a compact, theme-aware Waybar
+  for the Deck (numeric workspaces, no CPU/RAM pills) while following the
+  selected design's bar style, position and margins.
 - Registers **Axyl Deck**, a GTK3 app (also on the desktop and in Rofi) that
   switches sessions, opens Steam Big Picture, opens a terminal, toggles the
   on-screen keyboard, and exposes the Deck hardware controls.
@@ -312,7 +314,6 @@ steamdeck/
   bin/axyl-osk                        squeekboard/wvkbd toggle
   bin/axyl-powerd                     Deck power-key daemon (short press menu)
   config/hypr/conf/device.lua         Deck monitor, input, binds, Steam autostart
-  config/waybar/config                compact 1280x800 bar
   config/rofi/config.rasi             touch-friendly launcher
   config/rofi/powermenu.sh            six-action Deck power menu
   config/foot/foot.ini                compact terminal

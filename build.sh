@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_ROOT="$SCRIPT_DIR/axyl-out"
 ISO_DIR="$OUT_ROOT/$VARIANT"
 PKG_DIR="$SCRIPT_DIR/axyl-build/pkgs"
-VERSION="$(date +%Y.%m.%d)"
+VERSION="${AXYL_VERSION:-$(date +%Y.%m.%d)}"
 
 # Colours
 ACCENT='\e[38;2;217;119;87m'
@@ -43,6 +43,9 @@ Test the result with: ./test.sh <variant>
 EOF
     exit 0
 fi
+
+[[ "$VERSION" =~ ^[0-9A-Za-z._+-]+$ ]] \
+    || err "Invalid version '$VERSION' (allowed: letters, digits, . _ + -)"
 
 info "Axyl Linux -- build script (variant: $VARIANT, version: $VERSION)"
 echo ""
@@ -80,6 +83,10 @@ case "$VARIANT" in
         ;;
 esac
 
+# mkarchiso names the ISO from iso_version in the profile, not from $VERSION,
+# so CI can give tagged builds the tag's version instead of today's date.
+sed -i "s/^iso_version=.*/iso_version=\"$VERSION\"/" "$TMP_PROFILE/profiledef.sh"
+
 # Shared desktop/user configuration.
 cp -rT "$SCRIPT_DIR/skel" "$TMP_PROFILE/airootfs/etc/skel"
 
@@ -91,7 +98,9 @@ if ! compgen -G "$PKG_DIR/brave-bin-*.pkg.tar.zst" >/dev/null; then
     info "Building vendored brave-bin package (first run only)..."
     echo ""
     docker build -t axyl-brave-builder:latest - < "$SCRIPT_DIR/docker/Dockerfile.brave"
-    docker run --rm -v "$PKG_DIR:/out" axyl-brave-builder:latest \
+    # Dockerfile.brave ends with USER builder (uid 1000); the host user may have
+    # a different uid, so copy as root to write into the bind-mounted directory.
+    docker run --rm --user 0:0 -v "$PKG_DIR:/out" axyl-brave-builder:latest \
         sh -c 'cp /home/builder/out/brave-bin-*.pkg.tar.zst /out/'
     ok "Brave package built"
     echo ""

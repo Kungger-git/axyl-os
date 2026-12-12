@@ -91,18 +91,19 @@ skel/                                 ← shared /etc/skel, injected by build.sh
     timer                             ← themed ASCII countdown timer
   .config/
     hypr/hyprland.lua                 ← entry point; requires conf/*.lua
-    hypr/conf/{variables,palette,appearance,env,input,misc,autostart,keybinds,rules,monitors}.lua
+    hypr/conf/{variables,palette,design,appearance,env,input,misc,autostart,keybinds,rules,monitors}.lua
     hypr/hypridle.conf, hypr/hyprlock.conf        (hyprlock.conf is generated)
-    waybar/{config,style.css}                     (style.css is generated)
+    waybar/{config,style.css}                     (both generated)
     mako/config                                   (generated)
     rofi/{config.rasi,style.rasi,powermenu.rasi}  (style/powermenu generated)
     rofi/{powermenu.sh,services.sh,keybinds.sh}
     foot/{foot.ini,colors.ini}                    (colors.ini generated)
     kitty/{kitty.conf,colors.conf}                (colors.conf generated)
-    theme/palette.json                ← SOURCE OF TRUTH for all colours
+    theme/palette.json                ← SOURCE OF TRUTH for colours + layout
     theme/palette.prev.json           ← previous theme (written by themes.py set)
+    theme/designs.json                ← the four Axyl designs (palette + layout)
     theme/render.py                   ← palette.json → every app config
-    theme/themes.py                   ← switch opencode themes / picker / sync
+    theme/themes.py                   ← switch designs / opencode themes / picker / sync
     theme/opencode-themes/*.json      ← vendored opencode theme assets
     nvim/{init.lua,lazy-bootstrap.lua,lazy-lock.json,colors/opencode.lua}
     KDE/Qt: kdeglobals (generated), dolphinrc, kiorc, baloofileinformationrc,
@@ -123,7 +124,7 @@ steamdeck/                            ← Axyl Hyprland desktop payload for stoc
   install.sh, uninstall.sh            ← package + session + user install / removal
   CONTROLS.md                         ← visual guide: app buttons, Waybar, physical controls
   bin/{axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd,axyl-deck-input}
-  config/{hypr/conf/device.lua,waybar,rofi,foot}
+  config/{hypr/conf/device.lua,rofi,foot}
   system/{wayland-sessions,applications}/*.desktop, system/axyl-deck.svg
   assets/{axyl-deck-app,deck-controls,power-menu,waybar,session-flow}.svg  ← diagrams for CONTROLS.md
   share/squeekboard/us.yaml           ← vendored squeekboard layout (missing on SteamOS)
@@ -132,6 +133,9 @@ flash.sh                              ← USB-only ISO writer with checksum veri
 setup.sh                              ← host prep (Docker, optional QEMU)
 test.sh                               ← QEMU harness (BIOS/UEFI, disk, QMP, headless)
 tools/qmp.py                          ← QMP helper copied to ~/axyl-qemu for headless tests
+tools/reassemble-iso.sh               ← joins split CI ISO parts and verifies the .sha256
+docs/screenshots/                     ← README screenshots captured from the ISO in QEMU
+.github/workflows/build-isos.yml      ← CI: builds both variants, releases on v* tags
 ```
 
 ---
@@ -224,8 +228,12 @@ Because `hl.bind` appends, it first removes the stock binds with
 The Deck profile renders in **`hypr` scope** (`AXYL_RENDER_SCOPE=hypr`, persisted
 in `~/.config/theme/scope`). `render.py` then skips `kdeglobals`, Qt6ct, GTK,
 KDE colour schemes and `gsettings`, so switching back to KDE leaves its desktop
-untouched. `AXYL_FONT_MONO="JetBrains Mono"` / `AXYL_FONT_ICON="Symbols Nerd Font"`
-match the fonts SteamOS actually ships.
+untouched. It also writes a **compact Waybar** for 1280x800: `waybar_config(...,
+compact=True)` drops the logo, CPU, RAM and dual-battery pills, keeps numeric
+workspaces and `custom/axyl` + `custom/osk`, caps the height at 34, and still
+follows the design's bar style, position and margins. `AXYL_FONT_MONO="JetBrains
+Mono"` / `AXYL_FONT_ICON="Symbols Nerd Font"` match the fonts SteamOS actually
+ships.
 
 **On-screen keyboard:** squeekboard only raises itself for a `text-input-v3`
 client, and Rofi never does, so `axyl-osk` toggles it through its D-Bus API
@@ -291,6 +299,18 @@ Pitfalls:
 | SteamOS update removes the session | updates rewrite `/usr` | `install.sh --repair` (or **Repair** in the app) |
 | `pacman -S` fails on space | `/` is small | Installer uses `~/.cache/axyl-pacman` and deletes it; abort below 350 MB, warn below 600 MB |
 
+`AXYL_VERSION` overrides the version (CI passes the tag without its leading `v`). `build.sh` rewrites `iso_version` in the temporary profile because mkarchiso takes the filename version from `profiledef.sh`, not from the script's `VERSION`.
+
+### CI (GitHub Actions)
+
+`.github/workflows/build-isos.yml` builds both variants in parallel on `ubuntu-latest` (privileged Docker, loop devices). Triggers: pushes/PRs touching build inputs, `v*` tags, manual dispatch (`both`/`arch`/`artix`), and a weekly schedule.
+
+- Frees runner disk space and creates `/dev/loop8..15` when `losetup -f` finds none.
+- Caches `axyl-build/pkgs` under `brave-bin-<YYYY-MM>-<Dockerfile.brave hash>`.
+- Validates each ISO: manifest, `sha256sum -c`, El Torito record, `/arch/boot/x86_64/initramfs-linux.img`, `/EFI/BOOT/BOOTX64.EFI`.
+- Splits the ISO into 1900 MiB parts (`split -d -a 3`) and uploads `axyl-iso-<variant>`; `v*` tags publish a GitHub Release via `gh`.
+- Hosted runners have no `/dev/kvm`, so CI does not boot the desktop.
+
 ### profiledef.sh — current values
 
 **Arch** (`archiso/profiledef.sh`):
@@ -341,6 +361,7 @@ file_permissions=(
     ["/etc/skel/.config/rofi/powermenu.sh"]="0:0:755"
     ["/etc/skel/.config/rofi/services.sh"]="0:0:755"
     ["/etc/skel/.config/rofi/keybinds.sh"]="0:0:755"
+    ["/etc/skel/.config/rofi/wifi.sh"]="0:0:755"
     ["/etc/skel/.config/theme/render.py"]="0:0:755"
     ["/etc/skel/.config/theme/themes.py"]="0:0:755"
 )
@@ -460,17 +481,19 @@ Hyprland **≥ 0.55** is required: if `~/.config/hypr/hyprland.lua` exists it is
 - Shared values (terminal, file manager, launcher, modifier) live in `conf/variables.lua`, which returns a table.
 - Colours come from `conf/palette.lua`, which is **generated** — never edit it.
 - Keybinds in `conf/keybinds.lua` all carry a `description`, because `rofi/keybinds.sh` builds the cheat sheet from `hyprctl binds` (JSON when it parses, plain text otherwise).
+- `conf/variables.lua` honours `AXYL_BROWSER` (default `brave-wayland`) and `conf/appearance.lua` honours `AXYL_PERF=1` (shadow, blur and animations off). The Pi branch sets both in `start-hyprland-session`; on x86 they are unset.
 - `hyprctl keyword` does not work with a Lua config on 0.5x; use `hyprctl eval "hl.config({...})"`. `hypr-effects` tries `eval` first and falls back to keywords for older releases.
 - `hyprctl dispatch <name> <args>` is parsed as Lua too, so plain dispatchers fail (`hl.dispatch(dpms on)` is a syntax error). Pass a Lua expression instead: `hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'`, `hyprctl dispatch 'hl.dsp.exit()'`. Shell scripts and `hypridle.conf` must use this form.
 
 ### Theme engine
 
-`~/.config/theme/palette.json` is the single source of truth for every colour in the image. `render.py` fills templates with those tokens and writes:
+`~/.config/theme/palette.json` is the single source of truth for every colour **and** for layout. It carries a `layout` block (`bar_style`, `bar_position`, `bar_height`, `bar_margin`, `bar_radius`, `rounding`, `gaps_in/out`, `border_size`, shadow/blur settings, `rofi_radius`, `rofi_width`). `render.py` fills templates with those tokens and writes:
 
 ```
-hypr/conf/palette.lua          hypr/hyprlock.conf
-kitty/colors.conf             foot/colors.ini
-mako/config                   fastfetch/config.jsonc
+hypr/conf/palette.lua         hypr/conf/design.lua
+hypr/hyprlock.conf            kitty/colors.conf
+foot/colors.ini               mako/config
+fastfetch/config.jsonc        waybar/config
 waybar/style.css              rofi/style.rasi
 rofi/powermenu.rasi           starship.toml
 nvim/colors/opencode.lua      cava/config (managed [color] block)
@@ -486,24 +509,42 @@ Every generated file carries a `GENERATED by ~/.config/theme/render.py -- do not
 ~/.config/theme/render.py --reload   # regenerate + hyprctl reload, kitty USR1, waybar SIGUSR2
 ```
 
-`themes.py` switches the whole desktop to one of the vendored opencode themes:
+`themes.py` switches between the four Axyl designs defined in `designs.json` and the vendored opencode themes:
 
 ```bash
-~/.config/theme/themes.py list       # selectable themes, current marked
+~/.config/theme/themes.py list       # designs + themes, current marked
 ~/.config/theme/themes.py current
-~/.config/theme/themes.py set <name> # builds palette.json, renders, updates opencode cli.json
+~/.config/theme/themes.py set <name> # design or opencode theme
 ~/.config/theme/themes.py pick       # rofi picker (SUPER + SHIFT + T)
+~/.config/theme/themes.py preview <name>  # apply without persisting (picker hover)
 ~/.config/theme/themes.py sync       # re-vendor theme JSONs from GitHub for the installed opencode
 ```
 
-`set` keeps the previous palette in `palette.prev.json`, warns below 4.5:1 contrast, restores the old palette if rendering fails, and writes `theme = { name, mode = "dark" }` to `~/.config/opencode/cli.json` before calling `opencode reload`. `lucent-orng` is excluded because all its backgrounds are transparent.
+The picker passes `-on-selection-changed` to rofi, so highlighting a row runs
+`preview <name>`: the palette is applied and re-rendered immediately, and the
+original bytes are written back when rofi exits without a choice. `preview`
+never touches `palette.prev.json` or `opencode/cli.json`. An opencode theme
+keeps the layout the picker started from (saved in
+`~/.config/theme/.preview-base.json`), so hovering a bottom-dock design first
+cannot drag the bar down for the themes after it.
+
+| Design | Bar | Rounding | Blur | TUI theme |
+|---|---|---|---|---|
+| `ember` | floating islands, top | 12 | on | `opencode` |
+| `glacier` | flat full-width, top | 4 | off | `nord` |
+| `amber` | chunky slab, top | 8 | off | `gruvbox` |
+| `violet` | glass dock, bottom | 14 | on | `synthwave84` |
+
+A design sets palette **and** layout together. An opencode theme changes colours only and keeps the current layout. `set` keeps the previous palette in `palette.prev.json`, warns below 4.5:1 contrast, restores the old palette if rendering fails, and writes `theme = { name, mode = "dark" }` to `~/.config/opencode/cli.json` before calling `opencode reload`. `lucent-orng` is excluded because all its backgrounds are transparent.
+
+The README gallery in `docs/screenshots/` is captured from the built ISO, not rendered from `designs.json`: the live system is booted headless in QEMU at 1600×900 and driven over QMP (`tools/qmp.py`). Re-shoot the affected images whenever a design, layout value, or menu changes — a stale screenshot is worse than none.
 
 ### Desktop components
 
 | Role | Component | Notes |
 |---|---|---|
 | Compositor | Hyprland (Lua config) | Wayland + XWayland fallback |
-| Bar | Waybar | `waybar/config` (JSONC), generated `style.css` |
+| Bar | Waybar | generated `config` (JSONC) + `style.css` from the layout block |
 | Notifications | Mako | generated config |
 | Launcher / menus | Rofi | `drun`, window switcher (`SUPER+A`), power, services, keybinds, emoji |
 | Terminal | Foot | Kitty is installed as a fallback and themed too |
@@ -524,6 +565,7 @@ Helpers that are **not** auto-started (run them manually or from a bind): `bt-de
 - `rofi/powermenu.sh` — Lock (`hyprlock`), Logout (`hyprctl dispatch 'hl.dsp.exit()'`), Reboot/Shutdown/Suspend via `loginctl`. Works on systemd and elogind.
 - `rofi/services.sh` — toggles Bluetooth, Early OOM, Wi-Fi adapters, and installed services (Docker/SSH/Apache/Proton VPN); plus NetworkManager wait-online (systemd) and the Hyprland effects switch. Detects systemd vs runit at runtime (`/run/systemd/system`), uses `systemctl` or `sv` + `runsvdir` symlinks; root actions via passwordless sudo, else `pkexec`. `--list` prints the menu without opening rofi.
 - `rofi/keybinds.sh` — reads `hyprctl binds` (JSON, falling back to the plain listing when `hyprctl binds -j` emits malformed JSON for Lua binds) and renders the cheat sheet. `--list` prints text.
+- `rofi/wifi.sh` — scans and joins Wi-Fi networks through `nmcli`, with a rofi password prompt and a disconnect/rescan entry. `--list` prints the visible networks.
 
 ### Effects switch
 
@@ -533,7 +575,7 @@ Helpers that are **not** auto-started (run them manually or from a bind): `bt-de
 
 ## Colour Scheme
 
-The default palette is opencode's dark `opencode` theme. `palette.json` roles:
+The shipped default is the `ember` design: opencode's dark palette with a softer border, a floating island bar, 12px rounding and 8/12px gaps. The other three designs (`glacier`, `amber`, `violet`) live in `theme/designs.json`. `palette.json` roles:
 
 | Role | Hex | Used in |
 |---|---|---|
@@ -541,7 +583,7 @@ The default palette is opencode's dark `opencode` theme. `palette.json` roles:
 | `bg_panel` | `#141414` | Panels, notifications, lock screen |
 | `bg_elem` | `#1e1e1e` | Inputs, selected rows |
 | `overlay` | `#4e4e4e` | Overlays, disabled text |
-| `border` | `#484848` | Borders, separators |
+| `border` | `#2a2a2a` | Borders, separators |
 | `scrollbar` | `#5a5a5a` | Scrollbars |
 | `fg` | `#eeeeee` | Primary text |
 | `fg_muted` | `#808080` | Secondary text, inactive |
@@ -571,6 +613,7 @@ All binds use **Super**. Source: `skel/.config/hypr/conf/keybinds.lua`.
 | `SUPER + L` | Lock (hyprlock) |
 | `SUPER + SHIFT + Q` | Power menu |
 | `SUPER + SHIFT + M` | Services menu |
+| `SUPER + SHIFT + N` | Wi-Fi menu |
 | `SUPER + SHIFT + E` | Exit Hyprland (`hyprshutdown` if present, else `hl.dsp.exit()`) |
 | `SUPER + SHIFT + R` | Reload Hyprland config |
 | `SUPER + SHIFT + B` | Reload Waybar |
@@ -649,7 +692,7 @@ Volume, brightness and media binds use `locked = true` so they keep working on t
 
 ### Gaming, firmware, microphones
 
-- `axyl-game` wraps a command with `gamemoderun` and `MANGOHUD=1`; `--gamescope` runs it in a nested gamescope window sized by `AXYL_GAME_WIDTH/HEIGHT/REFRESH` (default 1920x1080@60). It ships **once** in `archiso/airootfs/usr/local/bin/` and is inherited by the Artix overlay — do not duplicate it there.
+- `axyl-game` wraps a command with `gamemoderun` and `mangohud`; the wrapper (not just `MANGOHUD=1`) is required for OpenGL titles, since the env var alone only enables the Vulkan implicit layer. `--gamescope` runs it in a nested gamescope window sized by `AXYL_GAME_WIDTH/HEIGHT/REFRESH` (default 1920x1080@60). It ships **once** in `archiso/airootfs/usr/local/bin/` and is inherited by the Artix overlay — do not duplicate it there.
 - `skel/.config/MangoHud/MangoHud.conf` and `skel/.config/pipewire/pipewire.conf.d/99-axyl-echo-cancel.conf` arrive through `/etc/skel`; no extra package is needed for echo cancellation (`pipewire-audio` pulls in `webrtc-audio-processing`).
 - Early OOM: `earlyoom.service` on Arch, `earlyoom` runit service on Artix. `fwupd-refresh.timer` is Arch-only; fwupd on Artix is D-Bus activated, so firmware metadata refresh is manual.
 - No 32-bit/multilib gaming stack is shipped; `archiso/pacman.conf` still lists `[multilib]` for the build host only.
@@ -789,8 +832,11 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | Symptom | Cause | Fix |
 |---|---|---|
 | Edits to `~/.config/hypr/*.conf` do nothing | Hyprland loads `hyprland.lua` when present (≥ 0.55) | Edit `conf/*.lua`; there is no `hyprland.conf` |
-| Colours revert after re-login | `palette.lua`, `style.css`, `mako/config`, `hyprlock.conf`, GTK/KDE files are generated | Change `theme/palette.json`, then run `render.py` |
+| Colours or layout revert after re-login | `palette.lua`, `design.lua`, `waybar/config`, `style.css`, `mako/config`, `hyprlock.conf`, GTK/KDE files are generated | Change `theme/palette.json` / `theme/designs.json`, then run `render.py` |
 | Theme picker has no effect | `themes.py set` writes `palette.json` + `cli.json` then re-renders; a render failure restores the old palette | Check `~/.config/opencode/cli.json` and stderr |
+| Gaps, rounding and blur stop applying | `appearance.lua` reads `conf/design.lua`, which `render.py` generates | Run `render.py`; a missing `design.lua` makes the whole appearance module fail |
+| Bar missing after switching to `violet` | the dock is `position: bottom` with `margin-bottom: 16` | expected; `themes.py set ember` returns it to the top |
+| Hand edits to `waybar/config` or `waybar/style.css` vanish | both are generated from the layout block | Edit `designs.json` / `render.py`, then re-render |
 | `hyprctl keyword ...` returns "unknown request" | Lua config on Hyprland 0.5x | Use `hyprctl eval "hl.config({...})"` |
 | `hyprctl dispatch dpms on` / `hyprctl dispatch exit` fail with a Lua syntax error | Lua config parses `dispatch` as Lua | Pass a Lua expression: `hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'`, `hyprctl dispatch 'hl.dsp.exit()'` |
 | Keybind cheat sheet is empty | `hyprctl binds -j` emits malformed JSON for Lua binds | `rofi/keybinds.sh` falls back to plain `hyprctl binds`; keep that fallback |
@@ -815,6 +861,11 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | `pacman -U brave-bin` fails with `CheckSpace` | no mount table for `/` inside the mkarchiso chroot | Both `customize_airootfs.sh` and `axyl-install` retry with only `CheckSpace` commented out |
 | Build picks up stale config | builder image is always removed and rebuilt; profile is a fresh `mktemp -d` | If something still looks stale, check `axyl-build/pkgs/` for an old `brave-bin` package |
 | ISO name/label mismatch | `iso_label` uses `%y.%m`; `install_dir` is `arch` on both variants | Do not change `install_dir` without updating syslinux, GRUB, systemd-boot, and `profiledef.sh` |
+| `losetup: cannot find an unused loop device` in CI | runner has no free loop device | Workflow runs `modprobe loop` and creates `/dev/loop8..15` when needed |
+| ISO artifact/release upload fails near 2 GiB | GitHub caps artifact and release files at 2 GiB | Keep the `split -b 1900M` step and upload the parts |
+| `archlinux:latest` pull fails with `toomanyrequests` | anonymous Docker Hub rate limit on shared runner IPs | Set `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` repository secrets |
+| CI fails with `cp: cannot create regular file '/out/brave-bin-...': Permission denied` | `Dockerfile.brave` ends with `USER builder` (uid 1000), which cannot write a bind mount owned by the runner's uid | `build.sh` copies the package with `docker run --user 0:0` |
+| Tagged ISO still uses today's date | mkarchiso reads `iso_version` from `profiledef.sh` | `build.sh` rewrites it from `AXYL_VERSION` in the temp profile |
 
 ### Artix build errors
 
@@ -844,7 +895,7 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 
 Nerd Font glyphs live in the Unicode Private Use Area and emoji live outside the BMP. Pasting them through a Windows editor can silently drop or corrupt them, so prefer escapes where the format allows one:
 
-- `skel/.config/waybar/config` stores module icons as raw UTF-8 bytes (workspaces, CPU, volume, network, battery).
+- `render.py`'s `waybar_config()` stores module icons as raw UTF-8 bytes (workspaces, CPU, volume, network) and writes them into the generated `skel/.config/waybar/config`.
 - `skel/.config/rofi/powermenu.sh` uses `printf '\uf023'`-style escapes instead of raw bytes — both approaches are valid; do not "normalise" one into the other.
 
 Verify the raw-byte file still contains multibyte characters:

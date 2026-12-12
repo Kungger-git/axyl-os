@@ -43,6 +43,7 @@ file_permissions=(
     ["/etc/skel/.config/rofi/powermenu.sh"]="0:0:755"
     ["/etc/skel/.config/rofi/services.sh"]="0:0:755"
     ["/etc/skel/.config/rofi/keybinds.sh"]="0:0:755"
+    ["/etc/skel/.config/rofi/wifi.sh"]="0:0:755"
     ["/etc/skel/.config/theme/render.py"]="0:0:755"
     ["/etc/skel/.config/theme/themes.py"]="0:0:755"
 )

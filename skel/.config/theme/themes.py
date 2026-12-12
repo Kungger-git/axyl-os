@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Switch the whole desktop to one of opencode's built-in colour themes.
+"""Switch the whole desktop to an Axyl design or an opencode colour theme.
 
-The theme files are vendored from the opencode release that is installed
-(`opencode --version`) into ~/.config/theme/opencode-themes/.  The dark
-variant of the chosen theme is mapped onto the palette schema used by
-~/.config/theme/render.py, which then regenerates every app:
+Designs are defined in ~/.config/theme/designs.json and set the palette *and*
+the layout (bar style/position, rounding, gaps, blur). opencode themes are
+vendored into ~/.config/theme/opencode-themes/ by `sync`; their dark variant is
+mapped onto the palette schema and keeps the current layout. Either way
+~/.config/theme/render.py regenerates every app:
 
-    Hyprland + hyprlock   ~/.config/hypr/conf/palette.lua, hyprlock.conf
-    waybar                ~/.config/waybar/style.css
+    Hyprland + hyprlock   ~/.config/hypr/conf/{palette,design}.lua, hyprlock.conf
+    waybar                ~/.config/waybar/{config,style.css}
     kitty                 ~/.config/kitty/colors.conf
     rofi / starship / nvim / cava
     KDE / Qt / GTK        kdeglobals, color-schemes/opencode.colors,
@@ -17,10 +18,11 @@ The opencode TUI itself is switched through ~/.config/opencode/cli.json
 (`theme.name` + `theme.mode = "dark"`) followed by `opencode reload`.
 
 Usage
-    themes.py list              list selectable themes (current marked)
-    themes.py current           print the active theme name
-    themes.py set <name>        switch to <name>
+    themes.py list              list designs and themes (current marked)
+    themes.py current           print the active design/theme name
+    themes.py set <name>        switch to <name> (design or opencode theme)
     themes.py pick              rofi picker (used by SUPER+SHIFT+T)
+    themes.py preview <name>    apply <name> without persisting (picker hover)
     themes.py sync              re-vendor themes for the installed opencode
 
 Notes
@@ -28,11 +30,16 @@ Notes
       apps point at it through kdeglobals [UiSettings] ColorScheme.
     * Only dark variants are used; the whole desktop is dark-first.
     * "lucent-orng" is excluded: every background in it is transparent.
+    * Entries in ~/.config/theme/designs.json are Axyl designs: they set the
+      palette *and* the layout (bar style/position, rounding, gaps, blur), and
+      map to an opencode theme for the TUI. Switching to an opencode theme
+      keeps the current layout.
 """
 
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -44,7 +51,9 @@ CONFIG = Path.home() / ".config"
 THEME_DIR = CONFIG / "theme"
 THEMES = THEME_DIR / "opencode-themes"
 PALETTE = THEME_DIR / "palette.json"
+DESIGNS = THEME_DIR / "designs.json"
 PREV = THEME_DIR / "palette.prev.json"
+PREVIEW_BASE = THEME_DIR / ".preview-base.json"
 RENDER = THEME_DIR / "render.py"
 CLI_JSON = CONFIG / "opencode" / "cli.json"
 ROFI_STYLE = CONFIG / "rofi" / "style.rasi"
@@ -113,6 +122,17 @@ def contrast(a: str, b: str) -> float:
 
 
 # ------------------------------------------------------------------ themes ---
+def designs() -> dict:
+    try:
+        return json.loads(DESIGNS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def design_names() -> list[str]:
+    return [k for k in designs() if not k.startswith("_")]
+
+
 def theme_names() -> list[str]:
     return sorted(
         p.stem for p in THEMES.glob("*.json") if p.is_file() and p.stem not in SKIP
@@ -207,6 +227,21 @@ def build_palette(name: str) -> dict:
 
 
 # ------------------------------------------------------------------ actions ---
+def existing_layout() -> dict:
+    try:
+        return json.loads(PALETTE.read_text()).get("layout") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def picker_layout() -> dict:
+    """Layout the picker started from, not the last previewed design's."""
+    try:
+        return json.loads(PREVIEW_BASE.read_text()).get("layout") or {}
+    except (OSError, ValueError):
+        return existing_layout()
+
+
 def current_name() -> str:
     try:
         name = json.loads(PALETTE.read_text()).get("name")
@@ -223,8 +258,11 @@ def current_name() -> str:
     return "opencode"
 
 
-def render() -> None:
-    subprocess.run([sys.executable, str(RENDER), "--reload"], check=True)
+def render(quiet: bool = False) -> None:
+    kwargs = (
+        {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if quiet else {}
+    )
+    subprocess.run([sys.executable, str(RENDER), "--reload"], check=True, **kwargs)
 
 
 def set_tui_theme(name: str) -> None:
@@ -233,6 +271,7 @@ def set_tui_theme(name: str) -> None:
     except (OSError, ValueError):
         config = {"$schema": "https://opencode.ai/v2/cli.json"}
     config["theme"] = {"name": name, "mode": "dark"}
+    CLI_JSON.parent.mkdir(parents=True, exist_ok=True)
     CLI_JSON.write_text(json.dumps(config, indent=2) + "\n")
     if shutil.which("opencode"):
         try:
@@ -253,15 +292,16 @@ def notify(message: str) -> None:
 
 
 def cmd_list() -> int:
-    names = theme_names()
-    if not names:
-        print("no themes vendored -- run: %s sync" % sys.argv[0])
+    rows = [(n, "design") for n in design_names()]
+    rows += [(n, "theme") for n in theme_names()]
+    if not rows:
+        print("no designs or themes -- run: %s sync" % sys.argv[0])
         return 1
     current = current_name()
-    width = max(len(n) for n in names)
-    for name in names:
+    width = max(len(n) for n, _ in rows)
+    for name, kind in rows:
         mark = "\u25cf" if name == current else " "
-        print(f"{mark} {name:<{width}}")
+        print(f"{mark} {name:<{width}}  {kind}")
     return 0
 
 
@@ -270,13 +310,55 @@ def cmd_current() -> int:
     return 0
 
 
+def palette_for(name: str, layout: dict | None = None):
+    """Palette and opencode theme for <name>, or (None, None) if unknown."""
+    presets = designs()
+    if name in presets:
+        preset = presets[name]
+        palette = {
+            "_comment": (
+                f"Axyl design '{name}' -- defined in ~/.config/theme/designs.json, "
+                "rendered by ~/.config/theme/render.py"
+            ),
+            "name": name,
+        }
+        palette.update(preset["palette"])
+        palette["layout"] = preset.get("layout", {})
+        return palette, preset.get("tui", "opencode")
+    if name in theme_names():
+        palette = build_palette(name)
+        palette["layout"] = existing_layout() if layout is None else layout
+        return palette, name
+    return None, None
+
+
+def clean_entry(text: str) -> str:
+    return text.replace("\u25cf", "").strip()
+
+
+def cmd_preview(text: str) -> int:
+    """Apply a theme for the duration of the picker without persisting it."""
+    name = clean_entry(text)
+    if not name or name == current_name():
+        return 0
+    palette, _ = palette_for(name, picker_layout())
+    if palette is None:
+        return 0
+    PALETTE.write_text(json.dumps(palette, indent=2) + "\n")
+    try:
+        render(quiet=True)
+    except subprocess.CalledProcessError:
+        return 1
+    return 0
+
+
 def cmd_set(name: str) -> int:
-    if name not in theme_names():
-        print(f"unknown theme: {name}", file=sys.stderr)
+    palette, tui = palette_for(name)
+    if palette is None:
+        print(f"unknown design or theme: {name}", file=sys.stderr)
         print("run: %s list" % sys.argv[0], file=sys.stderr)
         return 2
 
-    palette = build_palette(name)
     ratio = contrast(palette["fg"], palette["bg"])
     if ratio < 4.5:
         print(
@@ -295,36 +377,53 @@ def cmd_set(name: str) -> int:
             PALETTE.write_text(old)
         raise SystemExit("render.py failed -- previous palette restored")
 
-    set_tui_theme(name)
+    set_tui_theme(tui)
     notify(f"Theme: {name}")
     print(f"theme -> {name}")
     return 0
 
 
 def cmd_pick() -> int:
-    names = theme_names()
+    names = design_names() + theme_names()
     if not names:
-        notify("No themes vendored -- run themes.py sync")
+        notify("No designs or themes -- run themes.py sync")
         return 1
     if not shutil.which("rofi"):
         print("rofi not found", file=sys.stderr)
         return 1
 
+    original = PALETTE.read_bytes() if PALETTE.exists() else None
+    if original is not None:
+        PREVIEW_BASE.write_bytes(original)
     current = current_name()
     lines = [("\u25cf " if n == current else "  ") + n for n in names]
+
+    # Highlighting a row recolours the desktop so the picker previews themes;
+    # cancelling puts the original palette back.
+    self_cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))}"
     command = ["rofi", "-dmenu", "-i", "-no-custom", "-p", "Theme"]
     if ROFI_STYLE.is_file():
         command += ["-theme", str(ROFI_STYLE)]
+    command += ["-on-selection-changed", f"{self_cmd} preview {{entry}}"]
 
     result = subprocess.run(
         command, input="\n".join(lines) + "\n", capture_output=True, text=True
     )
+    PREVIEW_BASE.unlink(missing_ok=True)
+    if original is not None:
+        PALETTE.write_bytes(original)
     if result.returncode != 0:
+        try:
+            render()
+        except subprocess.CalledProcessError:
+            pass
         return 0
-    choice = result.stdout.strip()
-    if choice.startswith("\u25cf "):
-        choice = choice[2:].strip()
+    choice = clean_entry(result.stdout)
     if not choice:
+        try:
+            render()
+        except subprocess.CalledProcessError:
+            pass
         return 0
     return cmd_set(choice)
 
@@ -404,6 +503,8 @@ def main() -> int:
         return cmd_set(args[1])
     if command == "pick":
         return cmd_pick()
+    if command == "preview":
+        return cmd_preview(" ".join(args[1:]))
     if command == "sync":
         return cmd_sync()
     print(f"unknown command: {command}", file=sys.stderr)

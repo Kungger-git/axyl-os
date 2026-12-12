@@ -153,8 +153,8 @@ copy_configs() {
         mkdir -p "$dest/$dir"
         cp -a "$REPO_ROOT/skel/.config/$dir/." "$dest/$dir/"
     done
-    # Deck-specific overlay: monitor/input/Steam config, compact Waybar and the
-    # 1280x800 foot/rofi profiles.
+    # Deck-specific overlay: monitor/input/Steam config and the 1280x800
+    # Foot/Rofi profiles. render.py adds the compact Waybar afterwards.
     cp -a "$SCRIPT_DIR/config/." "$dest/"
 
     local bin_dir="$TARGET_HOME/.local/bin"

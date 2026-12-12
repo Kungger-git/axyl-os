@@ -21,6 +21,51 @@ Both build inside Docker; no native Arch or Artix host is required.
 
 ---
 
+## Screenshots
+
+Captured from the built ISO running in QEMU (1600×900 framebuffer, Hyprland on
+software GL), not mock-ups. The session was driven over QMP with
+`tools/qmp.py`; the only edits are crops and the downscale to README width.
+
+### Designs
+
+![The four Axyl designs switching](docs/screenshots/designs.gif)
+
+| `ember` — floating islands, blur, opencode | `glacier` — flat bar, no blur, nord |
+|---|---|
+| ![ember](docs/screenshots/design-ember.png) | ![glacier](docs/screenshots/design-glacier.png) |
+| `amber` — chunky slab, no blur, gruvbox | `violet` — bottom dock, blur, synthwave84 |
+| ![amber](docs/screenshots/design-amber.png) | ![violet](docs/screenshots/design-violet.png) |
+
+Switch with `Super + Shift + T` (the picker previews on highlight) or
+`~/.config/theme/themes.py set <name>`.
+
+### Boot and install
+
+| Live UEFI boot menu (systemd-boot) | `axyl-install` |
+|---|---|
+| ![Boot menu](docs/screenshots/boot-menu.png) | ![Installer](docs/screenshots/installer.png) |
+
+![Installer running](docs/screenshots/installer.gif)
+
+### Desktop menus
+
+| Theme picker (`Super + Shift + T`) | App launcher (`Super + D`) |
+|---|---|
+| ![Theme picker](docs/screenshots/theme-picker.png) | ![App launcher](docs/screenshots/app-launcher.png) |
+| Power menu (`Super + Shift + Q`) | Services menu (`Super + Shift + M`) |
+| ![Power menu](docs/screenshots/power-menu.png) | ![Services menu](docs/screenshots/services.png) |
+
+### Gaming
+
+`axyl-game` runs a title under GameMode with MangoHud (or inside a nested
+gamescope window with `--gamescope`). SuperTux here runs on the VM's software
+renderer, so the frame rate is far below what real hardware produces:
+
+![MangoHud overlay](docs/screenshots/gaming-mangohud.png)
+
+---
+
 ## Build
 
 ```bash
@@ -82,11 +127,50 @@ changed. The installer keeps KDE's configuration intact, backs up every
 overwritten user file, and stages a repair tree so the setup can be re-applied
 after a SteamOS update. Inside the Hyprland session a short power-button press
 opens a six-action power menu (Sleep, Restart, Power Off, Return to Game Mode,
-Logout, Cancel), while a long hold stays the hardware force-off; the remaining
-Deck buttons use the documented Steam Input desktop layout. See
-`steamdeck/README.md` for controls, the on-screen keyboard, hardware controls,
-and uninstall, and `steamdeck/CONTROLS.md` for a diagrammed guide to every
-button.
+Logout, Cancel), while a long hold stays the hardware force-off; the controller
+bridge (`axyl-deck-input`) gives the Deck buttons, sticks and trackpads their
+desktop mapping. See `steamdeck/README.md` for controls, the on-screen keyboard,
+hardware controls, and uninstall, and `steamdeck/CONTROLS.md` for a diagrammed
+guide to every button.
+
+### CI (GitHub Actions)
+
+`.github/workflows/build-isos.yml` builds both variants in parallel on
+GitHub-hosted runners. It runs on:
+
+- pushes to `master` that touch the build inputs, plus `v*` tags
+- pull requests that touch the build inputs
+- manual dispatch (`both`, `arch`, or `artix`)
+- a weekly schedule (Mondays 03:00 UTC)
+
+Each job frees runner disk space, ensures loop devices exist, and caches the
+vendored `brave-bin` package (refreshed monthly or when
+`docker/Dockerfile.brave` changes). The ISOs are 2.5–2.8 GB, so they are split
+into <1900 MiB parts before upload to stay under the 2 GiB per-file limit for
+artifacts and release assets.
+
+Every run uploads `axyl-iso-arch` / `axyl-iso-artix` artifacts (14 days) with
+the parts, `.sha256`, manifest, and `reassemble-iso.sh`. A `v*` tag also
+publishes a GitHub Release with the same files. Reassemble a downloaded ISO:
+
+```bash
+./reassemble-iso.sh axyl-arch-2026.11.26-x86_64.iso
+```
+
+Tagged builds use the tag (without the leading `v`) as the ISO version;
+branch and local builds keep the current date. Standard runners have no
+`/dev/kvm`, so CI verifies the checksum, El Torito boot record, initramfs, and
+EFI loader but does not boot the desktop.
+
+Optional repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
+authenticate the base-image pulls and avoid anonymous Docker Hub rate limits.
+
+Cut a release by pushing a `v*` tag:
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
 
 ### Flash to USB
 
@@ -255,7 +339,7 @@ the live build.
 ## Desktop
 
 - **Compositor/session**: Hyprland (Lua config), Wayland with XWayland fallback
-- **Bar**: Waybar
+- **Bar**: Waybar (the `A` on the left opens and closes the launcher)
 - **Notifications**: Mako
 - **Launcher**: Rofi
 - **Terminal**: Foot (Kitty stays installed as a fallback)
@@ -273,9 +357,40 @@ the live build.
   installed services; uses `systemctl` on Arch and `sv` on Artix. It also offers a
   "Network wait-online" boot toggle and a "Hyprland effects" switch that turns
   blur, shadows, and animations off at runtime.
+- **Wi-Fi menu**: `Super + Shift + N` opens a Rofi list of visible networks from
+  `nmcli`, with a password prompt, disconnect, and rescan.
 - **Theme engine**: `~/.config/theme/render.py` renders Hyprland, Waybar,
-  Mako/Rofi, Foot/Kitty, Starship, Neovim, Cava, KDE, Qt6ct, and GTK. Change
-  `~/.config/theme/palette.json` and rerun it.
+  Mako/Rofi, Foot/Kitty, Starship, Neovim, Cava, KDE, Qt6ct, and GTK. Colours
+  and layout both come from `~/.config/theme/palette.json`; the four shipped
+  designs live in `~/.config/theme/designs.json`.
+
+### Designs
+
+Four complete looks ship in the image. Each one sets the palette **and** the
+layout — bar style and position, rounding, gaps, borders, blur and shadows —
+so switching changes the whole feel of the desktop, not just the colours.
+
+| Design | Bar | Rounding | Blur | Matches |
+|---|---|---|---|---|
+| `ember` | floating islands, top | 12 px | on | opencode (default) |
+| `glacier` | flat full-width, top | 4 px | off | nord |
+| `amber` | chunky slab, top | 8 px | off | gruvbox |
+| `violet` | glass dock, bottom | 14 px | on | synthwave84 |
+
+```bash
+~/.config/theme/themes.py list             # designs first, then opencode themes
+~/.config/theme/themes.py set glacier      # palette + layout
+~/.config/theme/themes.py set tokyonight   # colours only, layout kept
+~/.config/theme/themes.py pick             # rofi picker (SUPER + SHIFT + T)
+```
+
+In the picker, moving the highlight recolours the desktop so you can see a
+theme before committing; `Enter` applies it, `Esc` puts the previous palette
+back.
+
+Designs also pick the opencode TUI theme shown in the table. `glacier` and
+`amber` turn blur off, which is the cheapest option on low-end GPUs;
+`violet` moves the bar to the bottom and is the heaviest.
 - **Lock/idle**: hyprlock + hypridle
 - **Screenshots**: `~/.local/bin/screenshot` (grim + slurp, saves to
   `~/Pictures/Screenshots` and copies to the clipboard)
@@ -285,7 +400,8 @@ the live build.
 
 The image targets low-spec hardware: zram instead of disk swap, TLP power
 management, Early OOM, the `schedutil` governor, `noatime`, periodic TRIM,
-one-pass Hyprland blur, and Waybar polling no faster than 5 s. Live menus boot
+per-design Hyprland blur (off in `glacier` and `amber`), and Waybar polling no
+faster than 5 s. Live menus boot
 automatically after 3 s (Arch) or 5 s (Artix), and installed systems use a 2 s
 GRUB menu. `~/.local/bin/hypr-effects performance` (or the Services menu) turns
 blur, shadows, and animations off for the current session; `hyprctl reload`
@@ -294,7 +410,8 @@ restores the configured look.
 ### Gaming, firmware, and microphones
 
 `axyl-game` wraps a game with GameMode and MangoHud in the current Hyprland
-session:
+session. MangoHud is applied through the `mangohud` wrapper, so OpenGL titles
+get the overlay too (`MANGOHUD=1` alone only covers Vulkan):
 
 ```bash
 axyl-game /path/to/game
@@ -336,6 +453,7 @@ All bindings use **Super**.
 | `Super + E` | Dolphin |
 | `Super + Shift + Q` | Power menu |
 | `Super + Shift + M` | Services menu (Bluetooth, Wi-Fi, Docker, VPN, effects) |
+| `Super + Shift + N` | Wi-Fi menu (scan and join networks) |
 | `Super + Shift + R` | Reload Hyprland |
 | `Super + /` | Keybind cheat sheet |
 | `Super + Shift + T` | Theme picker |
@@ -375,6 +493,9 @@ artixiso/       Artix overlay/profile
 skel/           shared /etc/skel (desktop, shell, nvim, theme)
 steamdeck/      Axyl Hyprland desktop payload for stock SteamOS (steam-deck branch)
 docker/         builder Dockerfiles (arch, artix, brave)
+docs/           README screenshots (captured from the ISO in QEMU)
+.github/        CI workflow (builds both ISOs, releases on v* tags)
+tools/          QEMU helper and ISO reassembly
 build.sh        per-variant ISO build, checksums, manifest
 flash.sh        USB-only flasher with checksum verification
 ```

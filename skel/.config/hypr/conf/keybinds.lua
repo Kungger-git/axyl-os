@@ -21,6 +21,7 @@ hl.bind(mod .. " + A",              hl.dsp.exec_cmd("rofi -show window -theme ~/
 -- Session and system
 hl.bind(mod .. " + L",              hl.dsp.exec_cmd("hyprlock"),    { description = "Lock screen" })
 hl.bind(mod .. " + SHIFT + M",      hl.dsp.exec_cmd("~/.config/rofi/services.sh"), { description = "Services menu" })
+hl.bind(mod .. " + SHIFT + N",      hl.dsp.exec_cmd("~/.config/rofi/wifi.sh"),     { description = "Wi-Fi menu" })
 hl.bind(mod .. " + SHIFT + E",      hl.dsp.exec_cmd("command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'"), { description = "Exit Hyprland" })
 hl.bind(mod .. " + SHIFT + B",      hl.dsp.exec_cmd("pkill -SIGUSR2 waybar"), { description = "Reload waybar" })
 hl.bind(mod .. " + SHIFT + D",      function()

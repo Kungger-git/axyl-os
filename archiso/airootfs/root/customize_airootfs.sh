@@ -96,6 +96,7 @@ for f in \
     /etc/skel/.config/rofi/powermenu.sh \
     /etc/skel/.config/rofi/services.sh \
     /etc/skel/.config/rofi/keybinds.sh \
+    /etc/skel/.config/rofi/wifi.sh \
     /etc/skel/.config/theme/render.py \
     /etc/skel/.config/theme/themes.py \
     /home/axyl/.local/bin/start-audio.sh \
@@ -108,6 +109,7 @@ for f in \
     /home/axyl/.config/rofi/powermenu.sh \
     /home/axyl/.config/rofi/services.sh \
     /home/axyl/.config/rofi/keybinds.sh \
+    /home/axyl/.config/rofi/wifi.sh \
     /home/axyl/.config/theme/render.py; do
     [[ -e "$f" ]] && chmod 0755 "$f"
 done

@@ -68,6 +68,11 @@ Hyprland is ready.
 Only **Axyl** and **KB** are buttons. Brightness, volume, network and battery are
 readouts; change them from the **Deck Controls** window or the hardware keys.
 
+The bar is drawn by `~/.config/theme/render.py` from the active design: the
+module set stays compact for 1280x800, while its position, margins, rounding and
+colours follow the selected theme (so `violet`, for example, docks it at the
+bottom).
+
 ---
 
 ## 4. Switching sessions
