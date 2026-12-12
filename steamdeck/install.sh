@@ -64,6 +64,30 @@ as_root() {
     if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi
 }
 
+READONLY_CHANGED=0
+
+disable_readonly() {
+    command -v steamos-readonly >/dev/null 2>&1 || return 0
+    if steamos-readonly status >/dev/null 2>&1; then
+        log "Temporarily disabling the SteamOS read-only root"
+        as_root steamos-readonly disable
+        READONLY_CHANGED=1
+    fi
+}
+
+restore_readonly() {
+    ((READONLY_CHANGED)) || return 0
+    log "Re-enabling the SteamOS read-only root"
+    if [[ $EUID -eq 0 ]]; then
+        steamos-readonly enable \
+            || warn "could not re-enable the read-only root"
+    else
+        sudo -n steamos-readonly enable \
+            || warn "run 'sudo steamos-readonly enable' to restore the read-only root"
+    fi
+    READONLY_CHANGED=0
+}
+
 # ------------------------------------------------------------------ packages ---
 install_packages() {
     log "Installing SteamOS packages (this can take a few minutes)"
@@ -75,6 +99,25 @@ install_packages() {
     (( avail_kb < 600 * 1024 )) && warn "only $((avail_kb / 1024)) MB free on /"
 
     command -v pacman >/dev/null 2>&1 || die "pacman is not available"
+
+    # A SteamOS update replaces /usr, which also resets pacman's database under
+    # /usr/lib/holo/pacmandb. Without a sync the packages no longer resolve.
+    if ! pacman -Si hyprland >/dev/null 2>&1; then
+        log "Refreshing the SteamOS package database"
+        as_root pacman -Sy --noconfirm \
+            || warn "pacman -Sy failed; the package transaction may fail"
+    fi
+
+    # The update also leaves the keyring initialized but empty, so pacman
+    # cannot verify the downloaded packages.
+    local keys
+    keys="$(as_root pacman-key --list-keys 2>/dev/null || true)"
+    if ! grep -q '^pub' <<<"$keys"; then
+        log "Initializing the pacman keyring"
+        as_root pacman-key --init
+    fi
+    as_root pacman-key --populate archlinux holo >/dev/null 2>&1 \
+        || warn "could not populate the pacman keyring"
 
     local desired=(
         hyprland waybar foot rofi mako hyprlock hypridle
@@ -111,7 +154,7 @@ install_system() {
     as_root install -m644 "$SCRIPT_DIR/system/wayland-sessions/axyl-hyprland.desktop" \
         /usr/share/wayland-sessions/axyl-hyprland.desktop
     local name
-    for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input; do
+    for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch; do
         as_root ln -sf "$TARGET_HOME/.local/bin/$name" "/usr/local/bin/$name"
     done
 }
@@ -125,7 +168,7 @@ backup_user() {
         .config/hypr .config/waybar .config/rofi .config/foot .config/theme \
         .config/mako .config/fastfetch .config/kitty \
         .local/bin/axyl-switch .local/bin/axyl-deck .local/bin/axyl-osk \
-        .local/bin/axyl-powerd \
+        .local/bin/axyl-powerd .local/bin/axyl-deck-launch \
         .local/bin/axyl-deck-input \
         .local/bin/axyl-hyprland-session .local/bin/screenshot \
         .local/bin/start-audio.sh .local/bin/waybar-battery \
@@ -165,6 +208,7 @@ copy_configs() {
         install -m755 "$REPO_ROOT/skel/.local/bin/$helper" "$bin_dir/$helper"
     done
     for helper in "$SCRIPT_DIR"/bin/*; do
+        [[ -f "$helper" ]] || continue
         install -m755 "$helper" "$bin_dir/$(basename "$helper")"
     done
 
@@ -185,12 +229,18 @@ install_keyboard_layout() {
 install_desktop_entry() {
     local apps="$TARGET_HOME/.local/share/applications"
     local icons="$TARGET_HOME/.local/share/icons/hicolor/scalable/apps"
+    local launcher="$TARGET_HOME/.local/bin/axyl-deck-launch"
+    local src="$SCRIPT_DIR/system/applications/axyl-switch.desktop"
+    local rendered
     mkdir -p "$apps" "$icons" "$TARGET_HOME/Desktop"
-    install -m644 "$SCRIPT_DIR/system/applications/axyl-switch.desktop" \
-        "$apps/axyl-switch.desktop"
+    # The desktop entry must not depend on ~/.local/bin being in PATH: KDE
+    # starts it with the session's PATH, which does not include it everywhere.
+    rendered="$(mktemp)"
+    sed "s|^Exec=.*|Exec=\"$launcher\"|" "$src" >"$rendered"
+    install -m644 "$rendered" "$apps/axyl-switch.desktop"
     install -m644 "$SCRIPT_DIR/system/axyl-deck.svg" "$icons/axyl-deck.svg"
-    install -m755 "$SCRIPT_DIR/system/applications/axyl-switch.desktop" \
-        "$TARGET_HOME/Desktop/Axyl Deck.desktop"
+    install -m755 "$rendered" "$TARGET_HOME/Desktop/Axyl Deck.desktop"
+    rm -f "$rendered"
 
     if command -v gio >/dev/null 2>&1; then
         gio set "$TARGET_HOME/Desktop/Axyl Deck.desktop" metadata::trusted true \
@@ -239,6 +289,7 @@ validate() {
     [[ -x "$TARGET_HOME/.local/bin/axyl-switch" ]] || missing+=("axyl-switch")
     [[ -x "$TARGET_HOME/.local/bin/axyl-powerd" ]] || missing+=("axyl-powerd")
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-input" ]] || missing+=("axyl-deck-input")
+    [[ -x "$TARGET_HOME/.local/bin/axyl-deck-launch" ]] || missing+=("axyl-deck-launch")
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
@@ -285,14 +336,18 @@ user_phase() {
 if [[ $EUID -eq 0 ]]; then
     if [[ "${AXYL_USER_PHASE:-0}" != "1" ]]; then
         [[ $USER_ONLY -eq 0 ]] || die "--user-only cannot be used as root without --user handling"
+        disable_readonly
+        trap restore_readonly EXIT
         [[ $SKIP_PACKAGES -eq 1 ]] || install_packages
         install_system
         log "Switching to $TARGET_USER for the user configuration"
         user_args=(--user-only --yes --user "$TARGET_USER")
         [[ $REPAIR -eq 1 ]] && user_args+=(--repair)
-        exec runuser -u "$TARGET_USER" -- \
+        rc=0
+        runuser -u "$TARGET_USER" -- \
             env HOME="$TARGET_HOME" AXYL_USER_PHASE=1 \
-            "$0" "${user_args[@]}"
+            "$0" "${user_args[@]}" || rc=$?
+        exit "$rc"
     fi
     user_phase
     exit 0
@@ -300,6 +355,8 @@ fi
 
 if [[ $USER_ONLY -eq 0 ]]; then
     command -v sudo >/dev/null 2>&1 || die "sudo is required for packages and the session entry"
+    disable_readonly
+    trap restore_readonly EXIT
     [[ $SKIP_PACKAGES -eq 1 ]] || install_packages
     install_system
 fi

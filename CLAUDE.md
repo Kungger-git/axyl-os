@@ -123,7 +123,7 @@ docker/
 steamdeck/                            ← Axyl Hyprland desktop payload for stock SteamOS (steam-deck branch)
   install.sh, uninstall.sh            ← package + session + user install / removal
   CONTROLS.md                         ← visual guide: app buttons, Waybar, physical controls
-  bin/{axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd,axyl-deck-input}
+  bin/{axyl-deck-launch,axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd,axyl-deck-input}
   config/{hypr/conf/device.lua,rofi,foot}
   system/{wayland-sessions,applications}/*.desktop, system/axyl-deck.svg
   assets/{axyl-deck-app,deck-controls,power-menu,waybar,session-flow}.svg  ← diagrams for CONTROLS.md
@@ -168,15 +168,23 @@ The `steam-deck` branch targets Valve's SteamOS 3.9 repositories:
 ### Axyl Deck desktop (`steamdeck/`)
 
 `steamdeck/` adds an **Axyl Hyprland desktop to a stock SteamOS Deck** without
-touching Game Mode, KDE, or `/etc`. It is a separate payload: `build.sh` does not
+touching Game Mode or KDE's configuration. It is a separate payload: `build.sh` does not
 consume it, and `archiso/packages.x86_64` / `packages.target` are unchanged.
 
 Entry points:
 
 - `steamdeck/install.sh` — installs SteamOS packages with `pacman -S --needed`
   (never `-Syu`, never a downgrade), registers the SDDM session, copies user
-  config, renders the palette, stages a repair tree. Flags: `--yes`, `--repair`,
-  `--user-only`, `--no-packages`, `--user NAME`.
+  config, renders the palette, stages a repair tree. Temporarily runs
+  `steamos-readonly disable` (restored by an EXIT trap) because SteamOS mounts
+  the btrfs root read-only, runs `pacman -Sy` only when the sync database is
+  missing, and reinitializes `pacman-key` when the update emptied the keyring.
+  Flags: `--yes`, `--repair`, `--user-only`, `--no-packages`, `--user NAME`.
+- `steamdeck/bin/axyl-deck-launch` — desktop entry target. Verifies the user
+  binaries, Hyprland config, SDDM session, `/usr/local/bin` links and package
+  commands; repairs automatically through the staged installer (`pkexec` when
+  needed) and then opens `axyl-switch`. `--check` reports only, `--repair`
+  forces the repair.
 - `steamdeck/uninstall.sh` — removes the session entry, `/usr/local/bin` symlinks
   and app icon; `--purge` also removes the user config. Packages and backups are
   kept.
@@ -208,8 +216,10 @@ changes `DefaultLoginMode`, so a reboot returns to Game Mode. `ensure_switch()`
 waits for the target session; if a Hyprland/KDE session does not change it ends
 that session (`hyprctl dispatch 'hl.dsp.exit()'` or `loginctl terminate-session`)
 so SDDM re-reads the temporary config. It never terminates a Game Mode session
-(SteamOS restarts SDDM itself when leaving Game Mode). The fallback path writes
-`/etc/sddm.conf.d/zzt-holo-temp-login.conf` and restarts SDDM.
+(SteamOS restarts SDDM itself when leaving Game Mode). The fallback path
+temporarily disables the read-only root, writes
+`/etc/sddm.conf.d/zzt-holo-temp-login.conf`, restarts SDDM, and restores the
+read-only root through an `EXIT` trap.
 
 `steamdeck/config/hypr/conf/device.lua` is loaded last by
 `skel/.config/hypr/hyprland.lua` via `pcall(require, "conf.device")`. It sets the
@@ -274,9 +284,9 @@ XTest events can duplicate a press inside XWayland windows.
 
 Runtime state is in `~/.local/state/axyl-deck/`: `switch.log`, `session.log`,
 `keyboard.log`, `power.log`, `power.lock`, `input.log`, `input.lock`,
-`packages-before.txt`, `tree/`
-(staged repair copy used by `axyl-switch setup`, which runs
-`pkexec install.sh --repair --yes --user deck`), and `backup-*/` (timestamped
+`packages-before.txt`, `launcher.log`, `tree/`
+(staged repair copy used by `axyl-deck-launch` and `axyl-switch setup`, which
+run `pkexec install.sh --repair --yes --user deck`), and `backup-*/` (timestamped
 user-file backups; never deleted by uninstall).
 
 Pitfalls:
@@ -296,7 +306,9 @@ Pitfalls:
 | Deck buttons, sticks or trackpads do nothing in the desktop | Steam Input injects through XTest, which never reaches native Wayland clients | Keep `axyl-deck-input` running (`--check`, `input.log`); it injects uinput events |
 | A Deck press acts twice in an XWayland app | Steam Input's own XTest event also lands in X11 windows | Expected; Wayland clients, Hyprland and Rofi see only the bridge |
 | `hyprctl` fails over ssh | session env missing / stale instance dirs | `axyl-switch` sets `XDG_RUNTIME_DIR` and picks the newest live `hypr/*/.socket.sock` |
-| SteamOS update removes the session | updates rewrite `/usr` | `install.sh --repair` (or **Repair** in the app) |
+| SteamOS update removes the session | updates rewrite `/usr` | The Axyl Deck desktop icon auto-repairs via `axyl-deck-launch`; or run `install.sh --repair` / **Repair** in the app |
+| `pacman`: `unable to lock database: Read-only file system` | SteamOS keeps the btrfs root read-only (`steamos-readonly status` = `enabled`) | Installer disables it before writing and re-enables it on exit; manually `sudo steamos-readonly disable` if a repair is interrupted |
+| `pacman`: `Public keyring not found` / `keyring is not writable` | A SteamOS update reset the keyring and left it empty | Installer runs `pacman-key --init` and `--populate archlinux holo` before installing |
 | `pacman -S` fails on space | `/` is small | Installer uses `~/.cache/axyl-pacman` and deletes it; abort below 350 MB, warn below 600 MB |
 
 `AXYL_VERSION` overrides the version (CI passes the tag without its leading `v`). `build.sh` rewrites `iso_version` in the temporary profile because mkarchiso takes the filename version from `profiledef.sh`, not from the script's `VERSION`.

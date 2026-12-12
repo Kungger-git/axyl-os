@@ -125,7 +125,10 @@ axyl-switch game --yes      # back to Steam Game Mode
 Switching is one-shot through `steamosctl`, so `DefaultLoginMode` is never
 changed. The installer keeps KDE's configuration intact, backs up every
 overwritten user file, and stages a repair tree so the setup can be re-applied
-after a SteamOS update. Inside the Hyprland session a short power-button press
+after a SteamOS update. The **Axyl Deck** desktop icon runs `axyl-deck-launch`:
+it verifies the installed files on every launch and automatically reinstalls the
+packages, session entry and commands (with one administrator prompt) when an
+update has removed them. Inside the Hyprland session a short power-button press
 opens a six-action power menu (Sleep, Restart, Power Off, Return to Game Mode,
 Logout, Cancel), while a long hold stays the hardware force-off; the controller
 bridge (`axyl-deck-input`) gives the Deck buttons, sticks and trackpads their

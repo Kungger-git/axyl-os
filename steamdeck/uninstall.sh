@@ -46,7 +46,7 @@ fi
 echo "==> Removing the Axyl session entry and command symlinks"
 as_root rm -f /usr/share/wayland-sessions/axyl-hyprland.desktop
 
-for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input; do
+for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch; do
     link="/usr/local/bin/$name"
     if [[ -L "$link" ]]; then
         target="$(readlink "$link")"
@@ -82,6 +82,7 @@ if [[ $PURGE -eq 1 ]]; then
           "$TARGET_HOME"/.local/bin/axyl-osk \
           "$TARGET_HOME"/.local/bin/axyl-powerd \
           "$TARGET_HOME"/.local/bin/axyl-deck-input \
+          "$TARGET_HOME"/.local/bin/axyl-deck-launch \
           "$TARGET_HOME"/.local/bin/axyl-hyprland-session \
           "$TARGET_HOME"/.local/bin/screenshot \
           "$TARGET_HOME"/.local/bin/start-audio.sh \
@@ -91,6 +92,7 @@ if [[ $PURGE -eq 1 ]]; then
     rm -f "$STATE"/session.log "$STATE"/switch.log "$STATE"/keyboard.log \
           "$STATE"/power.log "$STATE"/power.log.1 "$STATE"/power.lock \
           "$STATE"/input.log "$STATE"/input.log.1 "$STATE"/input.lock \
+          "$STATE"/launcher.log "$STATE"/launcher.lock \
           "$STATE"/packages-before.txt
 fi
 

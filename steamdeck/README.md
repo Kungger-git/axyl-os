@@ -28,6 +28,9 @@ pill and physical control does, with diagrams.
 - Registers **Axyl Deck**, a GTK3 app (also on the desktop and in Rofi) that
   switches sessions, opens Steam Big Picture, opens a terminal, toggles the
   on-screen keyboard, and exposes the Deck hardware controls.
+- Runs the desktop icon through **`axyl-deck-launch`**, which verifies every
+  installed file on each launch and automatically re-runs the repair (asking
+  for administrator approval once) when a SteamOS update removed `/usr`.
 - Runs **`axyl-powerd`** inside the Hyprland session: a short power-button press
   opens a six-action power menu, while a long hold still forces the Deck off
   through the embedded controller.
@@ -37,9 +40,11 @@ pill and physical control does, with diagrams.
   `violet`); `SUPER + SHIFT + T` previews them live and `themes.py set <name>`
   persists one. The look stays inside the Hyprland session.
 - Stages a self-contained repair tree at `~/.local/state/axyl-deck/tree/` so the
-  app can re-apply the setup after a SteamOS update.
+  launcher and the app can re-apply the setup after a SteamOS update. The
+  installer also refreshes the pacman database when a SteamOS update resets it,
+  so the first launch downloads and reinstalls the missing packages.
 
-Nothing in `/etc` is modified and `DefaultLoginMode` is never changed.
+KDE's configuration is left untouched and `DefaultLoginMode` is never changed.
 
 ---
 
@@ -65,7 +70,8 @@ cd steamdeck
 ```
 
 The installer asks for confirmation, then runs the package step through `sudo`.
-Useful flags:
+It temporarily disables the SteamOS read-only root (`steamos-readonly disable`)
+while it writes and enables it again when it exits. Useful flags:
 
 | Flag | Effect |
 |---|---|
@@ -81,6 +87,38 @@ session, restart SDDM once (`sudo systemctl restart sddm`) or reboot.
 Every overwritten user file is backed up to
 `~/.local/state/axyl-deck/backup-<UTC>/`, and the pre-install package set is
 saved to `packages-before.txt`.
+
+### Automatic repair after a SteamOS update
+
+SteamOS updates replace `/usr`, which removes the Hyprland packages,
+`/usr/local/bin` symlinks, the SDDM session entry and pacman's local database.
+The **Axyl Deck** desktop icon now runs `axyl-deck-launch`, so this is recovered
+on the next click:
+
+1. The launcher checks the user binaries, Hyprland configuration, session entry,
+   `/usr/local/bin` links and the package commands.
+2. If anything is missing it runs the staged installer (`--repair`, and
+   `--no-packages` when the packages are still present). `pkexec` shows the KDE
+   administrator prompt; no terminal is needed.
+3. The installer temporarily disables the SteamOS read-only root, syncs the
+   repositories and reinitializes the pacman keyring if the update reset them,
+   reinstalls the packages with `pacman -S --needed`, restores the session entry
+   and links, re-renders the theme, and enables the read-only root again.
+4. The launcher re-checks the result and opens the app. Progress is written to
+   `~/.local/state/axyl-deck/launcher.log` and a notification appears on the
+   desktop.
+
+Check the state without changing anything:
+
+```bash
+axyl-deck-launch --check
+```
+
+Force a repair:
+
+```bash
+axyl-deck-launch --repair
+```
 
 ---
 
@@ -143,7 +181,8 @@ short press. Events are logged to `~/.local/state/axyl-deck/power.log`.
 
 ## The Axyl Deck app and CLI
 
-`axyl-switch` is both the GUI and the CLI.
+The desktop icon starts `axyl-deck-launch`, which verifies the installation and
+then opens `axyl-switch`. `axyl-switch` is both the GUI and the CLI.
 
 ```bash
 axyl-switch                 # open the app
@@ -285,13 +324,16 @@ On the LCD Deck only TDP, CPU governor and fan control are exposed through
 
 ## Updates, space and rollback
 
-- **SteamOS updates** rewrite `/usr` and the SDDM session list. Re-run
-  `./install.sh --repair` (or **Repair** in the app, which uses `pkexec`) to put
-  the session entry and `/usr/local/bin` symlinks back. User configuration under
-  `~/.config` is untouched by updates.
+- **SteamOS updates** rewrite `/usr` and the SDDM session list. The **Axyl Deck**
+  desktop icon repairs this automatically on the next launch, including a
+  package reinstall. You can also run `./install.sh --repair` (or **Repair** in
+  the app, which uses `pkexec`). User configuration under `~/.config` is
+  untouched by updates.
 - **pacman cache:** packages are downloaded to `~/.cache/axyl-pacman` and removed
   after the transaction, because `/` is small. The SteamOS database lives in
-  `/usr/lib/holo/pacmandb`; the installer never syncs or upgrades.
+  `/usr/lib/holo/pacmandb`; the installer syncs it and reinitializes the keyring
+  only when a SteamOS update has reset them, and never upgrades existing
+  packages.
 - **Uninstall** (packages are kept, since other sessions may use them):
 
   ```bash
@@ -312,10 +354,12 @@ steamdeck/
   install.sh                          package + session + user install
   uninstall.sh                        reversible removal
   bin/axyl-switch                     GTK3 app and session-switch CLI
+  bin/axyl-deck-launch                desktop icon: verify, auto-repair, open app
   bin/axyl-hyprland-session           SDDM session wrapper and environment
   bin/axyl-deck                       TDP/governor/fan/brightness/volume CLI
   bin/axyl-osk                        squeekboard/wvkbd toggle
   bin/axyl-powerd                     Deck power-key daemon (short press menu)
+  bin/axyl-deck-input                 Deck controller to uinput bridge
   config/hypr/conf/device.lua         Deck monitor, input, binds, Steam autostart
   config/rofi/config.rasi             touch-friendly launcher
   config/rofi/powermenu.sh            six-action Deck power menu
@@ -335,6 +379,7 @@ Runtime state lives in `~/.local/state/axyl-deck/`:
 | `keyboard.log` | on-screen keyboard events |
 | `power.log` | power-key presses and menu actions |
 | `power.lock` | PID of the running power-key daemon |
+| `launcher.log` | desktop-icon checks and repairs |
 | `packages-before.txt` | package set at install time |
 | `tree/` | staged copy used by **Repair** |
 | `backup-*` | timestamped user-file backups |

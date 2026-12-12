@@ -233,9 +233,18 @@ def ensure_switch(target: str, timeout: float = 5.0) -> None:
 
 def fallback_login(session: str) -> bool:
     """SteamOS temporary SDDM autologin; removed on the next boot."""
+    # SteamOS re-enables the read-only root on every update, but the fallback
+    # must write /etc/sddm.conf.d. Temporarily disable it and restore it on
+    # exit, including when the write or the SDDM restart fails.
     script = (
-        'printf "[Autologin]\\nSession=%s\\n" > /etc/sddm.conf.d/zzt-holo-temp-login.conf'
-        " && systemctl restart sddm" % session
+        "set -e; rw=0; "
+        "if command -v steamos-readonly >/dev/null 2>&1 "
+        "&& steamos-readonly status >/dev/null 2>&1; then "
+        "steamos-readonly disable; rw=1; fi; "
+        "trap '[ \"$rw\" = 0 ] || steamos-readonly enable' EXIT; "
+        'printf "[Autologin]\\nSession=%s\\n" '
+        "> /etc/sddm.conf.d/zzt-holo-temp-login.conf; "
+        "systemctl restart sddm" % session
     )
     if run(["sudo", "-n", "sh", "-c", script], timeout=60).returncode == 0:
         return True
