@@ -183,13 +183,21 @@ Entry points:
   `steamos-readonly disable` (restored by an EXIT trap) because SteamOS mounts
   the btrfs root read-only, runs `pacman -Sy` only when the sync database is
   missing, and reinitializes `pacman-key` when the update emptied the keyring.
-  Flags: `--yes`, `--repair`, `--user-only`, `--no-packages`, `--user NAME`.
+  Flags: `--yes`, `--repair`, `--user-only`, `--no-packages`, `--wifi`,
+  `--no-wifi`, `--user NAME`.
+  - The Wi-Fi flag defaults to auto-detect: a plugged-in RTL8811CU/RTL8821CU
+    dongle (`0bda:c811` or its `0bda:1a2b` storage mode) turns it on. The build
+    needs ~400 MB free on `/`; below that it is skipped with a warning so the
+    desktop repair still succeeds. It is also skipped when the running kernel
+    already has the patched module.
 - `steamdeck/bin/axyl-deck-launch` — desktop entry target. Verifies the user
   binaries, Hyprland config, session entry, `/etc` SDDM and `steamos-manager`
   config, repair unit and package commands; repairs automatically through the staged installer
   (`pkexec` when needed) and then opens `axyl-switch`. `--check` reports only,
   `--repair` forces the repair.
-- `steamdeck/uninstall.sh` — disables and removes the repair unit, the session
+- `steamdeck/uninstall.sh` — removes the patched Wi-Fi driver (through
+  `axyl-wifi remove`, before the helper is deleted), then disables and removes
+  the repair unit, the session
   entry, `/etc/sddm.conf.d/99-axyl-deck.conf`, the `steamos-manager` drop-in, the
   app icon and any legacy `/usr/local/bin` symlinks; `--purge` also removes the
   user config. Packages and backups are kept.
@@ -207,6 +215,20 @@ Entry points:
 - `steamdeck/bin/axyl-deck-input` — controller bridge; reads the Deck's HID
   reports and injects uinput keyboard/mouse events so the D-pad, sticks and
   trackpads reach native Wayland clients; `--check` reports device state.
+- `steamdeck/bin/axyl-wifi` — patched out-of-tree `rtw88` for RTL8811CU/8821CU
+  USB dongles. Builds `lwfinger/rtw88` at commit
+  `f1dd7c3a5b87478ab23c3dbb1f8f0d6b82f3f71c` (sha256 `88077509…00e3`) against
+  the running SteamOS kernel with `steamdeck/wifi/rtw88-rfe7.patch`, installs
+  the modules to `/usr/lib/modules/<kernel>/updates/axyl-rtw88`, writes
+  `/etc/modprobe.d/axyl-rtw88.conf` and swaps the live stack. `status` is the
+  default; `install`, `activate` and `remove` re-exec through `sudo`. The
+  in-kernel `rtw88_*` stack must be fully blacklisted because both stacks
+  export the same `rtw_*` symbols; the out-of-tree build also drives the Deck's
+  internal RTL8822CE. Source and patch are cached in `/var/lib/axyl-deck/wifi`;
+  build-only packages are removed after a successful install.
+- `steamdeck/wifi/rtw88-rfe7.patch` — adds the RFE type 7 definition to
+  `rtw8821c.c` (`[7] = RTW_DEF_RFE_EXT(8821c, 0, 0, 0, 2)` and the 2.4 GHz
+  path-B power-index copy). `steamdeck/wifi/rtw88.conf` is the blacklist.
 - `steamdeck/config/rofi/powermenu.sh` — Deck overlay of the shared power menu
   (Sleep, Restart, Power Off, Return to Game Mode, Logout, Cancel).
 
@@ -233,6 +255,13 @@ network and runs the staged installer (`--repair --yes`); its log is
 `~/.local/state/axyl-deck/repair.log`. `axyl-deck-launch` stays the manual
 fallback. Downloaded packages are kept in
 `~/.local/share/axyl-deck/pkgcache` for that repair.
+
+The one Axyl-owned file outside `/etc` and `/var` is the patched Wi-Fi driver in
+`/usr/lib/modules/<kernel>/updates/axyl-rtw88` — modules cannot be loaded from
+anywhere else. A SteamOS update therefore deletes it, which is why `repair.sh`
+moves `/etc/modprobe.d/axyl-rtw88.conf` aside (the blacklist lives in `/etc` and
+would otherwise leave the Deck with no Wi-Fi at all) and falls back to the
+in-kernel `rtw88_8822ce` until `install.sh --repair` rebuilds the driver.
 
 **Session switching is one-shot.** `axyl-switch` uses
 `steamosctl switch-to-desktop-mode <session>` / `switch-to-game-mode` and never
@@ -346,6 +375,11 @@ Pitfalls:
 | `pacman`: `unable to lock database: Read-only file system` | SteamOS keeps the btrfs root read-only (`steamos-readonly status` = `enabled`) | Installer disables it before writing and re-enables it on exit; manually `sudo steamos-readonly disable` if a repair is interrupted |
 | `pacman`: `Public keyring not found` / `keyring is not writable` | A SteamOS update reset the keyring and left it empty | Installer runs `pacman-key --init` and `--populate archlinux holo` before installing |
 | `pacman -S` fails on space | `/` is small | Installer uses `~/.local/share/axyl-deck/pkgcache` (kept for later repairs); abort below 350 MB, warn below 600 MB |
+| USB Wi-Fi dongle never creates an interface | SteamOS `rtw88` has no RFE type 7, so probe fails with `rfe 7 isn't supported` | Plug it in and re-run `install.sh` (`--wifi`), or `axyl-wifi install`; check with `axyl-wifi status` |
+| `axyl-wifi install` stops at the build packages | the headers/gcc transaction needs ~400 MB free on `/` | Free space, `sudo pacman -Sy`, retry; the source and patch are already cached |
+| Internal Wi-Fi disappears after a SteamOS update | the update deleted the out-of-tree modules from `/usr` but the `/etc` blacklist stayed | `repair.sh` moves the blacklist to `.disabled` and loads `rtw88_8822ce`; run `install.sh --repair` with the dongle plugged in to rebuild |
+| Both Wi-Fi cards vanish after uninstalling | the modules were deleted while the blacklist stayed | `axyl-wifi remove` handles both; if it was removed by hand, delete `/etc/modprobe.d/axyl-rtw88.conf` |
+| Wi-Fi driver fails after a kernel update | the modules are built for one kernel version (`vermagic`) | `axyl-wifi install` rebuilds for the running kernel; no DKMS on purpose |
 
 `AXYL_VERSION` overrides the version (CI passes the tag without its leading `v`). `build.sh` rewrites `iso_version` in the temporary profile because mkarchiso takes the filename version from `profiledef.sh`, not from the script's `VERSION`.
 

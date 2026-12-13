@@ -56,7 +56,10 @@ KDE's configuration is left untouched and `DefaultLoginMode` is never changed.
 
 - SteamOS 3.9.x on a Steam Deck (LCD or OLED), booted into **Desktop Mode**.
 - An internet connection (packages come from the SteamOS repos).
-- At least ~600 MB free on `/` (the installer aborts below 350 MB).
+- At least ~600 MB free on `/` (the installer aborts below 350 MB). With a USB
+  Wi-Fi dongle plugged in, ~400 MB more are needed while the driver builds; the
+  headers are removed again afterwards, and the build is skipped with a warning
+  when there is not enough room.
 - The `deck` user's password, for `sudo`.
 
 Hyprland 0.56 on SteamOS reads the Lua config (`~/.config/hypr/hyprland.lua`);
@@ -83,6 +86,8 @@ while it writes and enables it again when it exits. Useful flags:
 | `--repair` | re-apply packages, files and the session entry (keeps backups) |
 | `--user-only` | write only the user configuration |
 | `--no-packages` | skip pacman |
+| `--wifi` | build the patched rtw88 driver for an RTL8811CU/8821CU USB dongle |
+| `--no-wifi` | skip the Wi-Fi driver (the default is to install it when a supported dongle is plugged in) |
 | `--user NAME` | target user (required when run as root/`pkexec`) |
 
 When it finishes it prints the next command. If SteamOS does not yet list the
@@ -125,6 +130,12 @@ desktop.
 The downloaded packages stay in `~/.local/share/axyl-deck/pkgcache`; delete that
 directory by hand if you want the space back.
 
+The patched Wi-Fi driver is rebuilt by the same repair: `repair.sh` first drops
+the rtw88 blacklist when the out-of-tree modules vanished with `/usr`, so the
+internal card works again with the in-kernel driver, and the staged
+`install.sh --repair` then rebuilds the patched one while the dongle is plugged
+in.
+
 Check the state without changing anything:
 
 ```bash
@@ -136,6 +147,50 @@ Force a repair:
 ```bash
 axyl-deck-launch --repair
 ```
+
+---
+
+## USB Wi-Fi dongle (RTL8811CU / RTL8821CU)
+
+SteamOS 3.9's in-kernel `rtw88` driver has no entry for Realtek's RFE type 7,
+so RTL8811CU dongles (USB `0bda:c811`, e.g. the Vention AX1800) fail to probe:
+
+```
+rtw88_8821cu 1-1:1.0: rfe 7 isn't supported
+rtw88_8821cu 1-1:1.0: failed to setup chip efuse info
+```
+
+Plug the dongle in before running the installer and it is handled
+automatically; otherwise pass `--wifi`. The installer calls `axyl-wifi`, which:
+
+- downloads `lwfinger/rtw88` at a pinned commit, verifies its SHA-256 and adds
+  the RFE type 7 definition (`steamdeck/wifi/rtw88-rfe7.patch`);
+- builds it against the **running SteamOS kernel** in `/tmp` and installs the
+  modules to `/usr/lib/modules/<kernel>/updates/axyl-rtw88`;
+- installs `/etc/modprobe.d/axyl-rtw88.conf`, and unloads the in-kernel stack
+  in favour of the new one so no reboot is needed (a reboot works too);
+- removes the header and compiler packages again if this run added them.
+
+The out-of-tree stack exports the same `rtw_*` symbols as the in-kernel `rtw88`
+stack, so the two cannot be loaded together: the Deck's internal RTL8822CE
+runs on the patched stack as well, and that is why every in-kernel `rtw88`
+module is blacklisted. Both cards keep working — the internal one keeps its
+NetworkManager profile, the dongle gets its own.
+
+```bash
+axyl-wifi                   # dongle, module and interface state
+axyl-wifi install           # build/rebuild for the running kernel
+axyl-wifi activate          # reload without rebuilding
+axyl-wifi remove            # uninstall and restore the in-kernel driver
+```
+
+`install`, `activate` and `remove` ask for `sudo`. The source tarball and the
+patch are cached in `/var/lib/axyl-deck/wifi`, so a rebuild needs no network.
+`install.sh` skips the build when the running kernel already has the module.
+
+A SteamOS update changes the kernel version, and the modules are built for one
+kernel only. `--repair` (boot unit, desktop icon, or manual) rebuilds them; until
+then `repair.sh` drops the blacklist so the internal Wi-Fi keeps working.
 
 ---
 
@@ -349,7 +404,9 @@ On the LCD Deck only TDP, CPU governor and fan control are exposed through
   (`axyl-deck-launch`, or **Repair** in the app) is the fallback. The session
   entry and search paths live in `/var/lib/axyl-deck/share/wayland-sessions` and
   `/etc`, so the update cannot remove them. User configuration under `~/.config`
-  is untouched.
+  is untouched. A kernel bump also invalidates the patched Wi-Fi driver; the
+  repair rebuilds it, and `repair.sh` drops the blacklist first so the internal
+  card keeps working in the meantime.
 - **pacman cache:** packages are downloaded to
   `~/.local/share/axyl-deck/pkgcache` and kept so a later repair can reuse them;
   delete that directory by hand to reclaim the space. The SteamOS database lives
@@ -382,6 +439,9 @@ steamdeck/
   bin/axyl-osk                        squeekboard/wvkbd toggle
   bin/axyl-powerd                     Deck power-key daemon (short press menu)
   bin/axyl-deck-input                 Deck controller to uinput bridge
+  bin/axyl-wifi                       patched rtw88 driver for USB dongles
+  wifi/rtw88-rfe7.patch               RFE type 7 support for rtw8821c
+  wifi/rtw88.conf                     modprobe blacklist for in-kernel rtw88
   config/hypr/conf/device.lua         Deck monitor, input, binds, Steam autostart
   config/rofi/config.rasi             touch-friendly launcher
   config/rofi/powermenu.sh            six-action Deck power menu

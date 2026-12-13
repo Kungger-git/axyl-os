@@ -1,0 +1,38 @@
+From: Michael C. Ferguson <michael.christopher.ferguson@gmail.com>
+Subject: [PATCH] wifi: rtw88: 8821c: support RFE type 7
+
+Some RTL8811CU USB adapters (0bda:c811) are programmed with RFE type 7
+and fail to probe:
+
+  rtw88_8821cu 1-1:1.0: rfe 7 isn't supported
+  rtw88_8821cu 1-1:1.0: failed to setup chip efuse info
+  rtw88_8821cu 1-1:1.0: failed to setup chip information
+
+Realtek's vendor driver handles type 7 like types 2 and 4: all three are
+BTG boards and take the 2.4 GHz power index from path B. Add the RFE
+definition and the power-index copy.
+
+The same change is carried by the MiSTer kernel tree
+(board/mister/de10nano/linux-patches/0067-wifi-rtw88-8821c-support-rfe-type-7.patch)
+and was still missing from wireless-next when this driver was pinned.
+
+--- a/rtw8821c.c
++++ b/rtw8821c.c
+@@ -88,7 +88,8 @@
+ 	for (i = 0; i < 4; i++)
+ 		efuse->txpwr_idx_table[i] = map->txpwr_idx_table[i];
+ 
+-	if (rtwdev->efuse.rfe_option == 2 || rtwdev->efuse.rfe_option == 4)
++	if (rtwdev->efuse.rfe_option == 2 || rtwdev->efuse.rfe_option == 4 ||
++	    rtwdev->efuse.rfe_option == 7)
+ 		efuse->txpwr_idx_table[0].pwr_idx_2g = map->txpwr_idx_table[1].pwr_idx_2g;
+ 
+ 	switch (rtw_hci_type(rtwdev)) {
+@@ -1951,6 +1952,7 @@
+ 	[2] = RTW_DEF_RFE_EXT(8821c, 0, 0, 0, 2),
+ 	[4] = RTW_DEF_RFE_EXT(8821c, 0, 0, 0, 2),
+ 	[6] = RTW_DEF_RFE(8821c, 0, 0, 0),
++	[7] = RTW_DEF_RFE_EXT(8821c, 0, 0, 0, 2),
+ };
+ 
+ static const struct rtw_reg_domain coex_info_hw_regs_8821c[] = {

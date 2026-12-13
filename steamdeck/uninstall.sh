@@ -35,6 +35,14 @@ as_root() {
     if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi
 }
 
+# The out-of-tree rtw88 driver and its modprobe blacklist are system-wide; undo
+# them while the helper and the staged tree are still present.
+if [[ -x "$TARGET_HOME/.local/bin/axyl-wifi" ]]; then
+    echo "==> Removing the patched rtw88 Wi-Fi driver"
+    "$TARGET_HOME/.local/bin/axyl-wifi" remove \
+        || echo "warning: could not remove the Wi-Fi driver" >&2
+fi
+
 # Stop the power-key and controller daemons before their files are removed.
 if command -v pkill >/dev/null 2>&1; then
     for daemon in axyl-powerd axyl-deck-input; do
@@ -55,7 +63,7 @@ as_root rm -f /etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf
 as_root rmdir /etc/systemd/user/steamos-manager.service.d 2>/dev/null || true
 
 # Older versions linked the commands into /usr/local/bin; clean those up too.
-for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch; do
+for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi; do
     link="/usr/local/bin/$name"
     if [[ -L "$link" ]]; then
         target="$(readlink "$link")"
@@ -102,6 +110,7 @@ if [[ $PURGE -eq 1 ]]; then
           "$TARGET_HOME"/.local/bin/axyl-powerd \
           "$TARGET_HOME"/.local/bin/axyl-deck-input \
           "$TARGET_HOME"/.local/bin/axyl-deck-launch \
+          "$TARGET_HOME"/.local/bin/axyl-wifi \
           "$TARGET_HOME"/.local/bin/axyl-hyprland-session \
           "$TARGET_HOME"/.local/bin/screenshot \
           "$TARGET_HOME"/.local/bin/start-audio.sh \

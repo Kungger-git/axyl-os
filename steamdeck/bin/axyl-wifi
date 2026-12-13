@@ -1,0 +1,477 @@
+#!/usr/bin/env bash
+# axyl-wifi -- patched rtw88 for RTL8811CU/8821CU USB Wi-Fi dongles on SteamOS.
+#
+# SteamOS 3.9's rtw88 rejects Realtek RFE type 7, so RTL8811CU dongles
+# (0bda:c811) fail to probe with "rfe 7 isn't supported" and never create an
+# interface. This builds lwfinger/rtw88 at a pinned commit with the RFE type 7
+# definition added and replaces the in-kernel rtw88 stack: the two stacks
+# export the same rtw_* symbols and cannot coexist, and the out-of-tree build
+# also drives the Deck's internal RTL8822CE. A SteamOS update replaces /usr and
+# removes the modules, so steamdeck/install.sh --repair rebuilds them.
+#
+# Usage:
+#   axyl-wifi                  show the dongle, driver and interface state
+#   axyl-wifi install          build and install the driver (asks for sudo)
+#   axyl-wifi activate         reload the installed driver (asks for sudo)
+#   axyl-wifi remove           remove it and restore the in-kernel driver
+#
+# Options:
+#   --force                    install even when no supported dongle is plugged
+#   --assets DIR               directory holding rtw88-rfe7.patch and rtw88.conf
+#   --pkgcache DIR             pacman cache directory (used by install.sh)
+set -euo pipefail
+
+KERNEL="$(uname -r)"
+REF="f1dd7c3a5b87478ab23c3dbb1f8f0d6b82f3f71c"
+SHA256="88077509c6f3f62eaba62d2dd3c9abce188092d538e3e7734edee87ba20d00e3"
+URL="https://github.com/lwfinger/rtw88/archive/$REF.tar.gz"
+CACHE="/var/lib/axyl-deck/wifi"
+MODDEST="/usr/lib/modules/$KERNEL/updates/axyl-rtw88"
+CONF="/etc/modprobe.d/axyl-rtw88.conf"
+DONGLE_IDS="0bda:c811 0bda:1a2b"
+
+COMMAND=status
+FORCE=0
+ASSETS="${AXYL_WIFI_ASSETS:-}"
+PKGCACHE="${AXYL_WIFI_PKGCACHE:-}"
+BUILD_DIR=""
+NEW_DEPS=()
+RECONNECT_WIFI=0
+ORIGINAL_ARGS=("$@")
+
+have() { command -v "$1" >/dev/null 2>&1; }
+log()  { printf '\n==> %s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+as_root() {
+    if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi
+}
+
+usage() {
+    sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+# ------------------------------------------------------------------ detection ---
+dongle_present() {
+    local dev vendor product id
+    for dev in /sys/bus/usb/devices/*; do
+        [[ -r "$dev/idVendor" && -r "$dev/idProduct" ]] || continue
+        vendor="$(<"$dev/idVendor")"
+        product="$(<"$dev/idProduct")"
+        for id in $DONGLE_IDS; do
+            [[ "$vendor:$product" == "$id" ]] && return 0
+        done
+    done
+    return 1
+}
+
+iface_driver() {
+    local link
+    link="$(readlink -f "/sys/class/net/$1/device/driver" 2>/dev/null || true)"
+    [[ -n "$link" ]] || return 1
+    basename "$link"
+}
+
+wifi_interfaces() {
+    local dev iface driver
+    for dev in /sys/class/net/*; do
+        [[ -e "$dev/phy80211" ]] || continue
+        iface="${dev##*/}"
+        driver="$(iface_driver "$iface")" || driver=unknown
+        printf '%s (%s)\n' "$iface" "$driver"
+    done
+}
+
+dongle_interface() {
+    local dev iface
+    for dev in /sys/class/net/*; do
+        [[ -e "$dev/phy80211" ]] || continue
+        iface="${dev##*/}"
+        if [[ "$(iface_driver "$iface")" == rtw_8821cu ]]; then
+            printf '%s\n' "$iface"
+            return 0
+        fi
+    done
+    return 1
+}
+
+in_kernel_loaded() {
+    lsmod | awk '$1 ~ /^rtw88_/ { found = 1 } END { exit !found }'
+}
+
+out_of_tree_loaded() {
+    lsmod | awk '$1 ~ /^rtw_/ && $1 !~ /^rtw88_/ { found = 1 } END { exit !found }'
+}
+
+driver_installed() {
+    [[ -f "$MODDEST/rtw_8821cu.ko" && -f "$CONF" ]]
+}
+
+# ---------------------------------------------------------------------- root ---
+READONLY_CHANGED=0
+
+disable_readonly() {
+    have steamos-readonly || return 0
+    if steamos-readonly status >/dev/null 2>&1; then
+        log "Temporarily disabling the SteamOS read-only root"
+        as_root steamos-readonly disable
+        READONLY_CHANGED=1
+    fi
+}
+
+restore_readonly() {
+    ((READONLY_CHANGED)) || return 0
+    log "Re-enabling the SteamOS read-only root"
+    as_root steamos-readonly enable || warn "could not re-enable the read-only root"
+    READONLY_CHANGED=0
+}
+
+cleanup() {
+    if [[ -n "$BUILD_DIR" ]]; then
+        rm -rf "$BUILD_DIR"
+    fi
+    restore_readonly
+}
+
+# --------------------------------------------------------------------- assets ---
+resolve_assets() {
+    local home script_dir dir
+    home="$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)"
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || script_dir=""
+    for dir in "$ASSETS" \
+               "${script_dir:+$script_dir/wifi}" \
+               "$CACHE" \
+               "${home:+$home/.local/state/axyl-deck/tree/steamdeck/wifi}"; do
+        [[ -n "$dir" && -f "$dir/rtw88-rfe7.patch" && -f "$dir/rtw88.conf" ]] || continue
+        (cd "$dir" && pwd)
+        return 0
+    done
+    return 1
+}
+
+headers_package() {
+    if [[ "$KERNEL" =~ -neptune-([0-9]+)- ]]; then
+        printf 'linux-neptune-%s-headers\n' "${BASH_REMATCH[1]}"
+    elif pacman -Si linux-headers >/dev/null 2>&1; then
+        printf 'linux-headers\n'
+    else
+        return 1
+    fi
+}
+
+fetch_source() {
+    local tarball="$CACHE/rtw88-$REF.tar.gz" sum
+    as_root install -d -m755 "$CACHE"
+    if [[ -f "$tarball" ]]; then
+        sum="$(sha256sum "$tarball" | awk '{print $1}')"
+        if [[ "$sum" == "$SHA256" ]]; then
+            printf '%s\n' "$tarball"
+            return 0
+        fi
+        warn "the cached source failed its checksum; downloading it again"
+        as_root rm -f "$tarball"
+    fi
+    have curl || die "curl is required to download the driver source"
+    log "Downloading rtw88 $REF" >&2
+    as_root curl -fL --retry 3 --connect-timeout 20 -o "$tarball.part" "$URL"
+    sum="$(sha256sum "$tarball.part" | awk '{print $1}')"
+    if [[ "$sum" != "$SHA256" ]]; then
+        as_root rm -f "$tarball.part"
+        die "the downloaded source failed its checksum (expected $SHA256)"
+    fi
+    as_root mv "$tarball.part" "$tarball"
+    printf '%s\n' "$tarball"
+}
+
+install_build_deps() {
+    local headers p
+    local packages=(gcc make pahole patch)
+    headers="$(headers_package)" || die "no kernel headers package matches $KERNEL"
+    packages+=("$headers")
+
+    for p in "${packages[@]}"; do
+        pacman -Q "$p" >/dev/null 2>&1 || NEW_DEPS+=("$p")
+    done
+    ((${#NEW_DEPS[@]})) || return 0
+
+    have pacman || die "pacman is required to install the build packages"
+    if ! pacman -Si "$headers" >/dev/null 2>&1; then
+        log "Refreshing the SteamOS package database"
+        as_root pacman -Sy --noconfirm || warn "pacman -Sy failed"
+    fi
+
+    log "Installing build packages: ${NEW_DEPS[*]}"
+    local cache_args=()
+    if [[ -n "$PKGCACHE" ]]; then
+        as_root install -d -m755 "$PKGCACHE"
+        cache_args=(--cachedir "$PKGCACHE")
+    fi
+    as_root pacman -S --needed --noconfirm "${cache_args[@]}" "${NEW_DEPS[@]}" \
+        || die "could not install the build packages"
+}
+
+remove_build_deps() {
+    ((${#NEW_DEPS[@]})) || return 0
+    log "Removing the build-only packages (the pacman cache keeps them for repairs)"
+    as_root pacman -Rns --noconfirm "${NEW_DEPS[@]}" \
+        || warn "could not remove ${NEW_DEPS[*]}; the modules are installed anyway"
+    NEW_DEPS=()
+}
+
+# -------------------------------------------------------------------- modules ---
+disconnect_wifi() {
+    local pattern="$1" dev iface
+    have nmcli || return 0
+    for dev in /sys/class/net/*; do
+        [[ -e "$dev/phy80211" ]] || continue
+        iface="${dev##*/}"
+        [[ "$(iface_driver "$iface")" =~ $pattern ]] || continue
+        nmcli device disconnect "$iface" >/dev/null 2>&1 || true
+    done
+}
+
+wifi_active() {
+    have nmcli || return 1
+    local status iface
+    status="$(nmcli -t -f DEVICE,STATE device status 2>/dev/null)" || return 1
+    for iface in $(awk -F: '$2 == "connected" { print $1 }' <<<"$status"); do
+        [[ -e "/sys/class/net/$iface/phy80211" ]] && return 0
+    done
+    return 1
+}
+
+# `nmcli device disconnect` also blocks automatic activation, and a freshly
+# loaded driver does not trigger NetworkManager to retry on its own, so put the
+# Wi-Fi back the way it was before the swap. The device needs a moment before
+# NetworkManager considers it available, hence the retry.
+connect_iface() {
+    local iface="$1" i state
+    for i in $(seq 1 8); do
+        state="$(nmcli -t -f DEVICE,STATE device status 2>/dev/null \
+            | awk -F: -v d="$iface" '$1 == d { print $2; exit }')"
+        case "$state" in
+            connected) return 0 ;;
+            disconnected)
+                nmcli device set "$iface" autoconnect yes >/dev/null 2>&1 || true
+                nmcli device connect "$iface" >/dev/null 2>&1 && return 0
+                ;;
+        esac
+        sleep 1
+    done
+    return 1
+}
+
+reconnect_wifi() {
+    ((RECONNECT_WIFI)) || return 0
+    have nmcli || return 0
+    local dev iface
+    for dev in /sys/class/net/*; do
+        [[ -e "$dev/phy80211" ]] || continue
+        iface="${dev##*/}"
+        connect_iface "$iface" || true
+    done
+}
+
+unload_modules() {
+    local pattern="$1" i modules name
+    for i in 1 2 3; do
+        modules="$(lsmod | awk -v pat="$pattern" '$1 ~ pat { print $1 }')"
+        [[ -n "$modules" ]] || return 0
+        for name in $modules; do
+            modprobe -r "$name" >/dev/null 2>&1 || true
+        done
+        sleep 1
+    done
+    ! lsmod | awk -v pat="$pattern" '$1 ~ pat { found = 1 } END { exit !found }'
+}
+
+wait_for_dongle() {
+    local i
+    for i in $(seq 1 20); do
+        if dongle_interface >/dev/null; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
+activate_driver() {
+    if wifi_active; then
+        RECONNECT_WIFI=1
+    fi
+    if in_kernel_loaded; then
+        log "Unloading the in-kernel rtw88 stack"
+        disconnect_wifi '^rtw88_'
+        unload_modules '^rtw88_' \
+            || { warn "the in-kernel rtw88 stack is still in use"; return 1; }
+    fi
+    if out_of_tree_loaded; then
+        disconnect_wifi '^rtw_'
+        unload_modules '^rtw_' >/dev/null 2>&1 || true
+    fi
+
+    log "Loading the out-of-tree rtw88 stack"
+    modprobe rtw_8821cu || return 1
+    # The Deck's internal card is on PCI; ignore it when this is not a Deck.
+    modprobe rtw_8822ce 2>/dev/null || true
+
+    wait_for_dongle || { warn "no dongle interface appeared"; return 1; }
+    log "Dongle interface: $(dongle_interface)"
+    reconnect_wifi
+}
+
+# --------------------------------------------------------------------- status ---
+do_status() {
+    local dongle stack installed interfaces
+    dongle="not found"
+    if dongle_present; then
+        dongle="present (0bda:c811)"
+    fi
+
+    installed="not installed for $KERNEL"
+    if driver_installed; then
+        installed="$MODDEST"
+    fi
+
+    if in_kernel_loaded; then
+        stack="in-kernel rtw88"
+    elif out_of_tree_loaded; then
+        stack="out-of-tree rtw88 (patched)"
+    else
+        stack="none"
+    fi
+
+    interfaces="$(wifi_interfaces | paste -sd, - 2>/dev/null || true)"
+    [[ -n "$interfaces" ]] || interfaces="none"
+
+    printf 'Kernel:      %s\n' "$KERNEL"
+    printf 'Dongle:      %s\n' "$dongle"
+    printf 'Driver:      %s\n' "$installed"
+    printf 'Stack:       %s\n' "$stack"
+    printf 'Interfaces:  %s\n' "$interfaces"
+
+    if dongle_present; then
+        if dongle_interface >/dev/null; then
+            printf '\nThe dongle is ready: %s\n' "$(dongle_interface)"
+        else
+            printf '\nThe dongle has no interface. Run: axyl-wifi install\n'
+        fi
+    fi
+}
+
+# ------------------------------------------------------------------ commands ---
+do_install() {
+    local assets tarball
+    if ! dongle_present; then
+        ((FORCE)) || die "no supported Wi-Fi dongle found (0bda:c811); use --force to install anyway"
+    fi
+    assets="$(resolve_assets)" \
+        || die "rtw88-rfe7.patch and rtw88.conf are missing (pass --assets DIR)"
+
+    disable_readonly
+    trap cleanup EXIT
+
+    install_build_deps
+    tarball="$(fetch_source)"
+
+    as_root install -d -m755 "$CACHE"
+    as_root install -m644 "$assets/rtw88-rfe7.patch" "$CACHE/rtw88-rfe7.patch"
+    as_root install -m644 "$assets/rtw88.conf" "$CACHE/rtw88.conf"
+
+    BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/axyl-rtw88.XXXXXX")"
+    log "Extracting the driver source"
+    tar -xzf "$tarball" -C "$BUILD_DIR" --strip-components=1
+    log "Applying the RFE type 7 patch"
+    patch -p1 -d "$BUILD_DIR" <"$assets/rtw88-rfe7.patch" \
+        || die "the RFE type 7 patch did not apply"
+
+    log "Building rtw88 against $KERNEL (this takes a few minutes)"
+    make -C "$BUILD_DIR" -j"$(nproc)" KVER="$KERNEL" \
+        || die "the driver build failed"
+
+    log "Installing the modules into $MODDEST"
+    as_root install -d "$MODDEST"
+    as_root install -m644 "$BUILD_DIR"/*.ko "$MODDEST"/
+    as_root install -m644 "$assets/rtw88.conf" "$CONF"
+    as_root rm -f "$CONF.disabled"
+    as_root depmod -a "$KERNEL"
+
+    remove_build_deps
+
+    if ! activate_driver; then
+        warn "reboot to switch from the in-kernel driver to the patched one"
+    fi
+}
+
+do_activate() {
+    driver_installed \
+        || die "the driver is not installed for $KERNEL; run: axyl-wifi install"
+    disable_readonly
+    trap cleanup EXIT
+    activate_driver || warn "reboot to activate the driver"
+}
+
+do_remove() {
+    local dir
+    disable_readonly
+    trap cleanup EXIT
+
+    if out_of_tree_loaded; then
+        if wifi_active; then
+            RECONNECT_WIFI=1
+        fi
+        disconnect_wifi '^rtw_'
+        unload_modules '^rtw_' \
+            || warn "the out-of-tree stack is still in use; reboot to unload it"
+    fi
+
+    log "Removing the out-of-tree modules and the modprobe configuration"
+    for dir in /usr/lib/modules/*/updates/axyl-rtw88; do
+        if [[ -e "$dir" ]]; then
+            as_root rm -rf "$dir"
+        fi
+    done
+    as_root rm -f "$CONF" "$CONF.disabled"
+    as_root depmod -a "$KERNEL"
+    as_root rm -rf "$CACHE"
+
+    log "Restoring the in-kernel rtw88 driver"
+    modprobe rtw88_8822ce 2>/dev/null || true
+    modprobe rtw88_8821cu 2>/dev/null || true
+
+    sleep 1
+    reconnect_wifi
+}
+
+# ---------------------------------------------------------------------- main ---
+while (($#)); do
+    case "$1" in
+        status|install|activate|remove) COMMAND="$1" ;;
+        --force)   FORCE=1 ;;
+        --assets)  shift; ASSETS="${1:-}" ;;
+        --pkgcache) shift; PKGCACHE="${1:-}" ;;
+        -h|--help) usage; exit 0 ;;
+        *) die "unknown option: $1" ;;
+    esac
+    shift
+done
+
+if [[ "$COMMAND" != status && $EUID -ne 0 ]]; then
+    env_args=()
+    if [[ -n "$ASSETS" ]]; then
+        env_args+=("AXYL_WIFI_ASSETS=$ASSETS")
+    fi
+    if [[ -n "$PKGCACHE" ]]; then
+        env_args+=("AXYL_WIFI_PKGCACHE=$PKGCACHE")
+    fi
+    exec sudo env "${env_args[@]}" "$0" "${ORIGINAL_ARGS[@]}"
+fi
+
+case "$COMMAND" in
+    status)   do_status ;;
+    install)  do_install ;;
+    activate) do_activate ;;
+    remove)   do_remove ;;
+esac

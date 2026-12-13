@@ -135,9 +135,13 @@ Inside the Hyprland session a short power-button press
 opens a six-action power menu (Sleep, Restart, Power Off, Return to Game Mode,
 Logout, Cancel), while a long hold stays the hardware force-off; the controller
 bridge (`axyl-deck-input`) gives the Deck buttons, sticks and trackpads their
-desktop mapping. See `steamdeck/README.md` for controls, the on-screen keyboard,
-hardware controls, and uninstall, and `steamdeck/CONTROLS.md` for a diagrammed
-guide to every button.
+desktop mapping. When an RTL8811CU/RTL8821CU USB Wi-Fi dongle is plugged in, the
+installer also builds a patched `rtw88` against the running SteamOS kernel
+(`--wifi`/`--no-wifi`, on by default with a dongle present) and pins it through
+`/etc/modprobe.d/axyl-rtw88.conf`; `axyl-wifi` reports, rebuilds and removes it.
+See `steamdeck/README.md` for controls, the on-screen keyboard, hardware
+controls, and uninstall, and `steamdeck/CONTROLS.md` for a diagrammed guide to
+every button.
 
 ### CI (GitHub Actions)
 

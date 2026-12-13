@@ -72,7 +72,7 @@ collect_missing() {
 
     local name path entry
     for name in axyl-switch axyl-powerd axyl-deck-input axyl-hyprland-session \
-                axyl-osk axyl-deck axyl-deck-launch; do
+                axyl-osk axyl-deck axyl-deck-launch axyl-wifi; do
         [[ -x "$LOCAL_BIN/$name" ]] || MISSING+=("$LOCAL_BIN/$name")
     done
 

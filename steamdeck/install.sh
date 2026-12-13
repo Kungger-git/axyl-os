@@ -13,6 +13,9 @@
 #   ./install.sh --repair        re-apply packages, files and the session entry
 #   ./install.sh --user-only     only write the user configuration
 #   ./install.sh --no-packages   skip pacman (files and session entry only)
+#   ./install.sh --wifi          install the patched rtw88 driver for an
+#                                RTL8811CU/8821CU USB Wi-Fi dongle
+#   ./install.sh --no-wifi       skip the Wi-Fi driver (default: auto-detect)
 #   ./install.sh --user NAME     target user (needed when run as root/pkexec)
 set -euo pipefail
 
@@ -23,10 +26,11 @@ YES=0
 REPAIR=0
 USER_ONLY=0
 SKIP_PACKAGES=0
+WIFI_MODE=auto
 TARGET_USER="${SUDO_USER:-$(id -un)}"
 
 usage() {
-    sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while (($#)); do
@@ -35,6 +39,8 @@ while (($#)); do
         --repair)       REPAIR=1 ;;
         --user-only)    USER_ONLY=1 ;;
         --no-packages)  SKIP_PACKAGES=1 ;;
+        --wifi)         WIFI_MODE=yes ;;
+        --no-wifi)      WIFI_MODE=no ;;
         --user)         shift; TARGET_USER="${1:-}" ;;
         -h|--help)      usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -62,6 +68,34 @@ CACHE="$TARGET_HOME/.local/share/axyl-deck/pkgcache"
 SESSION_DIR="/var/lib/axyl-deck/share/wayland-sessions"
 SDDM_CONFIG="/etc/sddm.conf.d/99-axyl-deck.conf"
 DISCOVERY_DROPIN="/etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf"
+
+wifi_dongle_present() {
+    local dev vendor product id
+    for dev in /sys/bus/usb/devices/*; do
+        [[ -r "$dev/idVendor" && -r "$dev/idProduct" ]] || continue
+        vendor="$(<"$dev/idVendor")"
+        product="$(<"$dev/idProduct")"
+        for id in 0bda:c811 0bda:1a2b; do
+            [[ "$vendor:$product" == "$id" ]] && return 0
+        done
+    done
+    return 1
+}
+
+# Auto-detect so a plugged dongle keeps working across repairs. The RTL8811CU
+# ids cover both the mass-storage mode (1a2b, before usb_modeswitch) and the
+# network mode (c811).
+if [[ $WIFI_MODE == auto ]]; then
+    if wifi_dongle_present; then
+        WIFI_MODE=yes
+    else
+        WIFI_MODE=no
+    fi
+fi
+WIFI_ENABLED=0
+if [[ $WIFI_MODE == yes ]]; then
+    WIFI_ENABLED=1
+fi
 
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -154,6 +188,34 @@ install_packages() {
     log "Packages kept in $CACHE so a later repair can work offline"
 }
 
+# ---------------------------------------------------------------------- wifi ---
+install_wifi() {
+    ((WIFI_ENABLED)) || return 0
+    # Rebuilding takes a few minutes and repeatedly installing and removing the
+    # headers; only do it when the running kernel has no patched module yet.
+    if modinfo -k "$(uname -r)" rtw_8821cu >/dev/null 2>&1; then
+        log "The patched rtw88 driver is already installed for $(uname -r)"
+        return 0
+    fi
+    if ((SKIP_PACKAGES)); then
+        warn "skipping the Wi-Fi driver because --no-packages was given"
+        return 0
+    fi
+    local avail_kb
+    avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+    if (( avail_kb < 400 * 1024 )); then
+        warn "only $((avail_kb / 1024)) MB free on /; skipping the Wi-Fi driver build"
+        warn "free space and run 'axyl-wifi install'"
+        return 0
+    fi
+    log "Building the patched rtw88 driver for the USB Wi-Fi dongle"
+    if ! AXYL_WIFI_ASSETS="$SCRIPT_DIR/wifi" \
+            "$SCRIPT_DIR/bin/axyl-wifi" install --pkgcache "$CACHE"; then
+        warn "the Wi-Fi driver could not be installed; the dongle stays unusable"
+        warn "until 'axyl-wifi install' succeeds"
+    fi
+}
+
 # -------------------------------------------------------------------- system ---
 install_sddm_config() {
     # SDDM only looks in /usr/local/share/wayland-sessions and
@@ -231,9 +293,26 @@ mkdir -p "$STATE"
 exec >>"$LOG" 2>&1
 echo "=== axyl-deck-repair $(date -Is) ==="
 
+WIFI_CONF=/etc/modprobe.d/axyl-rtw88.conf
+WIFI_MISSING=0
+
+# A SteamOS update replaces /usr and takes the out-of-tree rtw88 modules with
+# it, but the blacklist in /etc survives. Without this the Deck boots with no
+# Wi-Fi at all, so drop the blacklist and use the in-kernel driver until the
+# installer has rebuilt the patched one.
+if [[ -f "$WIFI_CONF" ]] && ! modinfo -k "$(uname -r)" rtw_8821cu >/dev/null 2>&1; then
+    echo "out-of-tree rtw88 is missing; falling back to the in-kernel driver"
+    mv "$WIFI_CONF" "$WIFI_CONF.disabled" 2>/dev/null || true
+    modprobe rtw88_8822ce 2>/dev/null || true
+    WIFI_MISSING=1
+fi
+
 if command -v Hyprland >/dev/null 2>&1 || command -v start-hyprland >/dev/null 2>&1; then
-    echo "packages are present; nothing to repair"
-    exit 0
+    if [[ $WIFI_MISSING -eq 0 ]]; then
+        echo "packages are present; nothing to repair"
+        exit 0
+    fi
+    echo "the Wi-Fi driver is missing; continuing with the repair"
 fi
 
 if command -v nm-online >/dev/null 2>&1; then
@@ -300,7 +379,7 @@ remove_legacy_entries() {
     as_root rmdir "$TARGET_HOME/.local/share/wayland-sessions" 2>/dev/null || true
     local name link
     for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk \
-                axyl-powerd axyl-deck-input axyl-deck-launch; do
+                axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi; do
         link="/usr/local/bin/$name"
         [[ -L "$link" ]] || continue
         [[ "$(readlink "$link")" == "$TARGET_HOME"/* ]] || continue
@@ -456,6 +535,7 @@ validate() {
     [[ -x "$TARGET_HOME/.local/bin/axyl-powerd" ]] || missing+=("axyl-powerd")
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-input" ]] || missing+=("axyl-deck-input")
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-launch" ]] || missing+=("axyl-deck-launch")
+    [[ -x "$TARGET_HOME/.local/bin/axyl-wifi" ]] || missing+=("axyl-wifi")
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
@@ -513,9 +593,15 @@ if [[ $EUID -eq 0 ]]; then
             install_packages
         fi
         install_system
+        install_wifi
         log "Switching to $TARGET_USER for the user configuration"
         user_args=(--user-only --yes --user "$TARGET_USER")
         [[ $REPAIR -eq 1 ]] && user_args+=(--repair)
+        if [[ $WIFI_MODE == yes ]]; then
+            user_args+=(--wifi)
+        else
+            user_args+=(--no-wifi)
+        fi
         rc=0
         runuser -u "$TARGET_USER" -- \
             env HOME="$TARGET_HOME" AXYL_USER_PHASE=1 \
@@ -534,6 +620,7 @@ if [[ $USER_ONLY -eq 0 ]]; then
         install_packages
     fi
     install_system
+    install_wifi
 fi
 
 user_phase
