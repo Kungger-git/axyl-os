@@ -21,7 +21,10 @@ Mapping:
     X / Y                            on-screen keyboard / Axyl Deck app
     L1 / R1                          previous / next workspace
     L2 / R2                          right / left click
-    Steam, Menu, View, Quick Access  left to Steam Input
+    View / Menu                      window switcher / app launcher
+    Steam / Quick Access             Steam Big Picture / Deck Controls
+    L4 / L5                          toggle floating / toggle fullscreen
+    R4 / R5                          screenshot region / clipboard history
 """
 from __future__ import annotations
 
@@ -54,10 +57,17 @@ REL_X = 0
 REL_Y = 1
 
 KEY_ESC = 1
+KEY_W = 17
+KEY_O = 24
 KEY_ENTER = 28
+KEY_A = 30
+KEY_D = 32
+KEY_F = 33
 KEY_K = 37
 KEY_LEFTSHIFT = 42
 KEY_Z = 44
+KEY_X = 45
+KEY_V = 47
 KEY_UP = 103
 KEY_PAGEUP = 104
 KEY_LEFT = 105
@@ -65,6 +75,7 @@ KEY_RIGHT = 106
 KEY_DOWN = 108
 KEY_PAGEDOWN = 109
 KEY_LEFTMETA = 125
+KEY_PRINT = 210
 
 BTN_LEFT = 272
 BTN_RIGHT = 273
@@ -278,10 +289,17 @@ class Keyboard(UinputDevice):
             0x0001,
             keys=(
                 KEY_ESC,
+                KEY_W,
+                KEY_O,
                 KEY_ENTER,
+                KEY_A,
+                KEY_D,
+                KEY_F,
                 KEY_K,
                 KEY_LEFTSHIFT,
                 KEY_Z,
+                KEY_X,
+                KEY_V,
                 KEY_UP,
                 KEY_PAGEUP,
                 KEY_LEFT,
@@ -289,6 +307,7 @@ class Keyboard(UinputDevice):
                 KEY_DOWN,
                 KEY_PAGEDOWN,
                 KEY_LEFTMETA,
+                KEY_PRINT,
             ),
         )
 
@@ -496,6 +515,27 @@ class Bridge:
             self.keyboard.combo((KEY_LEFTMETA, KEY_PAGEUP))
         if self._edge("R1", bit(8, 2)):
             self.keyboard.combo((KEY_LEFTMETA, KEY_PAGEDOWN))
+
+        # Face buttons: View and Menu are the desktop verbs, Steam and Quick
+        # Access keep their SteamOS meaning (Big Picture and Deck Controls).
+        if self._edge("View", bit(9, 4)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_A))
+        if self._edge("Steam", bit(9, 5)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_W))
+        if self._edge("Menu", bit(9, 6)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_D))
+        if self._edge("QAM", bit(14, 2)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_O))
+
+        # Back paddles: window state on the left, capture on the right.
+        if self._edge("L4", bit(13, 1)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_V))
+        if self._edge("L5", bit(9, 7)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_F))
+        if self._edge("R4", bit(13, 2)):
+            self.keyboard.tap(KEY_PRINT)
+        if self._edge("R5", bit(10, 0)):
+            self.keyboard.combo((KEY_LEFTMETA, KEY_X))
         return True
 
     def release_all(self) -> None:

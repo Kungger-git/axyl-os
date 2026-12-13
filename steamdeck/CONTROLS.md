@@ -104,10 +104,16 @@ The switch is one-shot: a crash or power cycle always lands in Game Mode.
 | 7 | A / B / X / Y | Enter / Escape / on-screen keyboard / Axyl Deck app |
 | 8 | L1 / R1 | Previous / next workspace |
 | 9 | L2 / R2 | Right / left mouse click |
-| 10 | View / Menu | Steam Input (left unassigned) |
-| 11 | Steam / Quick Access | Steam UI |
+| 10 | View / Menu | Window switcher / app launcher |
+| 11 | Steam / Quick Access | Steam Big Picture / Deck Controls |
 | 12 | Power | **Short press:** the power menu. **Long hold:** hardware force-off. |
 | 13 | Volume / Ports | Hardware volume, dock and headphones |
+| — | L4 / L5 | Toggle floating / toggle fullscreen |
+| — | R4 / R5 | Screenshot region / clipboard history |
+
+The back paddles are on the rear of the Deck, so the picture does not badge
+them. Steam may also act on the Steam and Quick Access buttons because it reads
+the same controller; the actions above are the only ones Axyl adds.
 
 The session starts `axyl-deck-input`, which reads the controller's HID stream and
 injects real keyboard and mouse events through `uinput`. Wayland clients, Hyprland
@@ -162,7 +168,12 @@ every Wayland client receives.
 | Y | Open Axyl Deck |
 | L1 / R1 | Previous / next workspace |
 | L2 / R2 | Right / left mouse click |
-| View / Menu / Quick Access / Steam | Left to Steam Input |
+| View | Window switcher |
+| Menu | App launcher |
+| Steam | Steam Big Picture |
+| Quick Access | Deck Controls |
+| L4 / L5 | Toggle floating / fullscreen |
+| R4 / R5 | Screenshot region / clipboard history |
 
 ```bash
 axyl-deck-input --check     # controller, /dev/uinput and session state
@@ -182,11 +193,13 @@ Mode and KDE are untouched. Its log is
 | Leave Hyprland and play a game | **Return to Steam Game Mode**, or `SUPER + SHIFT + Escape` |
 | Go back to KDE | **Return to KDE Desktop** |
 | Open a terminal | **Terminal**, or `SUPER + Return` |
-| Launch an app | `SUPER + D` (Rofi), or tap **Axyl** then a button |
+| Launch an app | **Menu**, or `SUPER + D` (Rofi) |
+| Switch between open windows | **View** (window switcher) |
 | Change the desktop look | `SUPER + SHIFT + T` (four designs, previewed live) |
 | Type without a keyboard | **KB** in Waybar, or `SUPER + SHIFT + K` |
 | Use only the Deck buttons | The controller bridge handles them automatically (section 6) |
-| Change TDP / fan / brightness | **Deck Controls** |
+| Take a screenshot | **R4**, or `SUPER + SHIFT + C` |
+| Change TDP / fan / brightness | **Quick Access**, or the **Deck Controls** app button |
 | Fix things after a SteamOS update | **Setup / Repair** |
 | See what went wrong | **Logs** |
 
@@ -232,6 +245,7 @@ shared Axyl binds plus the three Deck desktop targets.
 | `SUPER + E` | Dolphin |
 | `SUPER + Q` | Close window |
 | `SUPER + SHIFT + K` | On-screen keyboard |
+| `SUPER + SHIFT + O` | Deck Controls |
 | `SUPER + SHIFT + Z` | Axyl Deck app |
 | `SUPER + Page_Up` / `SUPER + Page_Down` | Previous / next workspace |
 | `SUPER + SHIFT + Escape` | Return to Game Mode |

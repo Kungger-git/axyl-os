@@ -53,9 +53,11 @@ hl.bind("SUPER + SHIFT + K", hl.dsp.exec_cmd("axyl-osk toggle"),   { description
 hl.bind("SUPER + CTRL + K",  hl.dsp.exec_cmd("axyl-osk toggle"),   { description = "On-screen keyboard (alt)" })
 hl.bind("SUPER + SHIFT + Escape", hl.dsp.exec_cmd("axyl-switch game --yes"), { description = "Return to Steam Game Mode" })
 
--- Desktop targets for the Steam Input layout in steamdeck/CONTROLS.md: Y opens
--- the Axyl app, L1/R1 step through workspaces.
+-- Desktop targets for the controller bridge in steamdeck/CONTROLS.md: Y opens
+-- the Axyl app, L1/R1 step through workspaces and Quick Access opens the Deck
+-- hardware controls.
 hl.bind("SUPER + SHIFT + Z", hl.dsp.exec_cmd("axyl-switch gui"), { description = "Axyl Deck app" })
+hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("axyl-switch controls"), { description = "Deck Controls" })
 hl.bind("SUPER + Page_Up",   hl.dsp.focus({ workspace = "e-1" }), { description = "Previous workspace" })
 hl.bind("SUPER + Page_Down", hl.dsp.focus({ workspace = "e+1" }), { description = "Next workspace" })
 

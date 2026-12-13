@@ -297,6 +297,12 @@ button.
 | Y | Axyl Deck app |
 | L1 / R1 | Previous / next workspace |
 | L2 / R2 | Right / left mouse click |
+| View | Window switcher |
+| Menu | App launcher |
+| Steam | Steam Big Picture |
+| Quick Access | Deck Controls |
+| L4 / L5 | Toggle floating / fullscreen |
+| R4 / R5 | Screenshot region / clipboard history |
 | Power (short press) | Power menu (Sleep / Restart / Power Off / Game Mode / Logout) |
 | Power (long hold) | Hardware force-off through the embedded controller |
 | `SUPER + Return` | Foot terminal |
@@ -305,6 +311,7 @@ button.
 | `SUPER + W` / `SUPER + SHIFT + W` | Steam Big Picture |
 | `SUPER + E` | Dolphin |
 | `SUPER + SHIFT + K` / `SUPER + CTRL + K` | On-screen keyboard |
+| `SUPER + SHIFT + O` | Deck Controls |
 | `SUPER + SHIFT + Escape` | Return to Steam Game Mode |
 | `SUPER + SHIFT + Q` | Power menu |
 | `SUPER + /` | Keybind cheat sheet |
@@ -337,7 +344,12 @@ keyboard and mouse events through `uinput`, which every Wayland client receives.
 | Y | Open Axyl Deck |
 | L1 / R1 | Previous / next workspace |
 | L2 / R2 | Right / left mouse click |
-| View / Menu / Quick Access / Steam | Left to Steam Input |
+| View | Window switcher |
+| Menu | App launcher |
+| Steam | Steam Big Picture |
+| Quick Access | Deck Controls |
+| L4 / L5 | Toggle floating / fullscreen |
+| R4 / R5 | Screenshot region / clipboard history |
 
 ```bash
 axyl-deck-input --check     # controller, /dev/uinput and session state

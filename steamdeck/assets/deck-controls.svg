@@ -86,14 +86,14 @@
     <text x="1018" y="195">Touchscreen - pointer and taps</text>
     <text x="1018" y="238">Left trackpad - pointer, scroll, tap</text>
     <text x="1018" y="281">Right trackpad - pointer, scroll, tap</text>
-    <text x="1018" y="324">Left stick - gamepad (Steam Input)</text>
-    <text x="1018" y="367">Right stick - gamepad (Steam Input)</text>
-    <text x="1018" y="410">D-pad - move focus (Steam Input)</text>
+    <text x="1018" y="324">Left stick - arrow keys (bridge)</text>
+    <text x="1018" y="367">Right stick - arrow keys (bridge)</text>
+    <text x="1018" y="410">D-pad - arrow keys (bridge)</text>
     <text x="1018" y="453">ABXY - Enter, Esc, keyboard, Axyl</text>
     <text x="1018" y="496">L1 / R1 - previous / next workspace</text>
     <text x="1018" y="539">L2 / R2 - right / left click</text>
-    <text x="1018" y="582">View / Menu - Steam Input</text>
-    <text x="1018" y="625">Steam / Quick Access - Steam UI</text>
+    <text x="1018" y="582">View / Menu - windows / app launcher</text>
+    <text x="1018" y="625">Steam / Quick Access - Big Picture / controls</text>
     <text x="1018" y="668">Power - short: menu; hold: off</text>
     <text x="1018" y="711">Volume / Ports - hardware sound, dock</text>
   </g>
@@ -113,5 +113,6 @@
     <text x="988" y="581">10</text><text x="988" y="624">11</text><text x="988" y="667">12</text>
     <text x="988" y="710">13</text>
   </g>
-  <text x="988" y="744" fill="#808080" font-size="12">Steam must be running for Steam Input.</text>
+  <text x="988" y="738" fill="#808080" font-size="12">Back paddles: L4/L5 float/fullscreen, R4/R5 screenshot/clipboard.</text>
+  <text x="988" y="756" fill="#808080" font-size="12">Steam may duplicate a press in XWayland windows.</text>
 </svg>

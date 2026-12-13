@@ -338,7 +338,10 @@ reads the Deck's HID reports (`Valve Software Steam Deck Controller`, USB
 interface `input2`) and injects `uinput` keyboard and mouse events, which every
 client receives. D-pad and both sticks are arrow keys, both trackpads move the
 pointer and click, A/B are Enter/Escape, X/Y are the OSK and Axyl Deck targets,
-L1/R1 change workspace, L2/R2 are right/left click. `uinput` devices are named
+L1/R1 change workspace, L2/R2 are right/left click, View/Menu open the window
+switcher and app launcher, Steam opens Big Picture, Quick Access opens Deck
+Controls, and L4/L5/R4/R5 toggle floating/fullscreen and take a
+screenshot/open clipboard history. `uinput` devices are named
 `Axyl Deck Keyboard` and `Axyl Deck Pointer`. The daemon never writes to Steam's
 config and exits with the session; Steam still runs for Big Picture, and its own
 XTest events can duplicate a press inside XWayland windows.
