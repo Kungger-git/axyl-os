@@ -401,6 +401,47 @@ def tdp_value() -> int | None:
     return _int_output(["steamosctl", "get-tdp-limit"])
 
 
+# ---------------------------------------------------------------- gestures ---
+GESTURES = STATE / "gestures"
+GESTURE_SENSITIVITY = STATE / "gesture-sensitivity"
+
+
+def gestures_enabled() -> bool:
+    try:
+        return GESTURES.read_text().strip().lower() != "off"
+    except OSError:
+        return True
+
+
+def gesture_sensitivity() -> int:
+    try:
+        return max(1, min(10, int(GESTURE_SENSITIVITY.read_text().strip())))
+    except (OSError, ValueError):
+        return 5
+
+
+def gesture_plugins_built() -> bool:
+    return (HOME / ".local/share/axyl-deck/plugins/hyprgrass.so").is_file()
+
+
+def gesture_cli() -> str:
+    # The desktop entry starts the app without ~/.local/bin on PATH.
+    helper = HOME / ".local/bin/axyl-deck-gesture"
+    return str(helper) if helper.is_file() else "axyl-deck-gesture"
+
+
+def set_gestures(enabled: bool) -> None:
+    result = run([gesture_cli(), "on" if enabled else "off"], timeout=30)
+    if result.returncode != 0:
+        raise SwitchError((result.stderr or "could not change the gesture state").strip())
+
+
+def set_gesture_sensitivity(value: int) -> None:
+    result = run([gesture_cli(), "sensitivity", str(value)], timeout=30)
+    if result.returncode != 0:
+        raise SwitchError((result.stderr or "could not change the sensitivity").strip())
+
+
 def tdp_limits() -> tuple[int, int]:
     low = _int_output(["steamosctl", "get-tdp-limit-min"]) or 3
     high = _int_output(["steamosctl", "get-tdp-limit-max"]) or 15
@@ -770,7 +811,7 @@ combobox button { background-color: %(bg_elem)s; color: %(fg)s; }
             self.pending: dict[str, int] = {}
             self.loading = False
 
-            header = Gtk.HeaderBar(title="Deck Controls", subtitle="TDP, power and display")
+            header = Gtk.HeaderBar(title="Deck Controls", subtitle="TDP, power, display and touch")
             header.set_show_close_button(True)
             self.set_titlebar(header)
 
@@ -794,6 +835,19 @@ combobox button { background-color: %(bg_elem)s; color: %(fg)s; }
             self.volume = self._scale(grid, row, "Volume (%)", 0, 100, 1); row += 1
             self.volume.connect("value-changed", lambda *_: self.changed(
                 "volume", lambda: set_volume(int(self.volume.get_value()))))
+
+            gestures_label = Gtk.Label(label="Touch gestures", xalign=0)
+            self.gestures = Gtk.Switch()
+            self.gestures.set_halign(Gtk.Align.START)
+            grid.attach(gestures_label, 0, row, 1, 1)
+            grid.attach(self.gestures, 1, row, 1, 1)
+            row += 1
+            self.gestures.connect("notify::active", lambda *_: self.changed(
+                "gestures", lambda: set_gestures(self.gestures.get_active())))
+
+            self.sensitivity = self._scale(grid, row, "Gesture sensitivity", 1, 10, 1); row += 1
+            self.sensitivity.connect("value-changed", lambda *_: self.changed(
+                "sensitivity", lambda: set_gesture_sensitivity(int(self.sensitivity.get_value()))))
 
             self.governor = self._combo(grid, row, "CPU governor"); row += 1
             self.governor_names: list[str] = []
@@ -890,11 +944,21 @@ combobox button { background-color: %(bg_elem)s; color: %(fg)s; }
                 fan = fan_value()
                 self.fan.set_active(0 if fan == "os" else 1)
 
+                self.gestures.set_active(gestures_enabled())
+                self.sensitivity.set_value(gesture_sensitivity())
+
+                gestures = "gestures " + ("on" if gestures_enabled() else "off")
+                if (STATE / "fullscreen").exists() and gestures_enabled():
+                    gestures = "gestures paused (fullscreen)"
+                elif not gesture_plugins_built():
+                    gestures = "gestures unavailable (plugins not built)"
+
                 self.status_label.set_markup(
                     "<span size='small'>%s</span>"
                     % GLib.markup_escape_text(
-                        "TDP %s W - battery %s%% - governor %s - fan %s"
-                        % (tdp_value(), battery_percent(), governor_value(), fan_value())
+                        "TDP %s W - battery %s%% - governor %s - fan %s - %s"
+                        % (tdp_value(), battery_percent(), governor_value(), fan_value(),
+                           gestures)
                     )
                 )
             finally:
@@ -921,7 +985,8 @@ combobox button { background-color: %(bg_elem)s; color: %(fg)s; }
             view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
             buffer = view.get_buffer()
             text = []
-            for path in (LOG, STATE / "session.log", STATE / "power.log"):
+            for path in (LOG, STATE / "session.log", STATE / "power.log",
+                         STATE / "gestures.log", STATE / "gesture-build.log"):
                 if path.is_file():
                     lines = path.read_text(errors="replace").splitlines()[-300:]
                     text.append("== %s ==" % path)

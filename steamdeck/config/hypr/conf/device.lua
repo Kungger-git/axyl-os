@@ -43,6 +43,176 @@ hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })
 -- The touchscreen needs no per-device entry: its transform is the input-wide
 -- `touchdevice` option above, which follows the panel rotation set here.
 
+-- Touch gestures -------------------------------------------------------------
+-- The state lives in two files so the Deck app and this config cannot drift:
+-- `gestures` (on/off) and `gesture-sensitivity` (1-10). Both are written by
+-- `axyl-deck-gesture`; a missing file keeps the defaults below.
+local home = os.getenv("HOME") or ""
+local gesture_state = home .. "/.local/state/axyl-deck"
+local plugin_dir = home .. "/.local/share/axyl-deck/plugins"
+
+local function read_setting(name, fallback)
+  local handle = io.open(gesture_state .. "/" .. name, "r")
+  if not handle then return fallback end
+  local value = handle:read("l") or fallback
+  handle:close()
+  value = value:gsub("^%s+", ""):gsub("%s+$", "")
+  if value == "" then return fallback end
+  return value
+end
+
+local function plugin_built(name)
+  local handle = io.open(plugin_dir .. "/" .. name .. ".so", "r")
+  if not handle then return false end
+  handle:close()
+  return true
+end
+
+-- The helpers live in ~/.local/bin, which axyl-hyprland-session adds to PATH;
+-- the explicit path keeps them working if the session is started another way.
+local function local_bin(name)
+  local path = home .. "/.local/bin/" .. name
+  local handle = io.open(path, "r")
+  if not handle then return name end
+  handle:close()
+  return '"' .. path .. '"'
+end
+
+local gestures_on = read_setting("gestures", "on") ~= "off"
+local gesture_sensitivity = tonumber(read_setting("gesture-sensitivity", "5")) or 5
+gesture_sensitivity = math.max(1, math.min(10, gesture_sensitivity))
+
+local function state_file_exists(name)
+  local handle = io.open(gesture_state .. "/" .. name, "r")
+  if not handle then return false end
+  handle:close()
+  return true
+end
+
+-- A fullscreen game or video keeps the screen to itself: hyprgrass still sees
+-- the touches, so every bound action checks this before it does anything.
+-- pw is guarded because the query API is newer than the earliest supported
+-- Hyprland.
+local function fullscreen_focused()
+  local ok, win = pcall(hl.get_active_window)
+  if not ok or type(win) ~= "table" then return false end
+  local mode = win.fullscreen
+  return type(mode) == "number" and mode >= 2
+end
+
+local function gesture_allowed()
+  return gestures_on and not fullscreen_focused()
+end
+
+-- hyprgrass claims a touch as soon as a bind matches, so over a fullscreen
+-- window the binds must not exist at all, or the game would lose its touches.
+-- The watcher daemon writes this marker and reloads the config when the focus
+-- enters or leaves fullscreen; the actions still re-check the live window.
+local gestures_active = gestures_on and not state_file_exists("fullscreen")
+
+-- `hl.plugin.load` only registers the path; Hyprland loads it after the config
+-- pass and then reloads once, which is when the binds below register.
+-- Plugin loads are allowed by default, but a user who turned on
+-- ecosystem:enforce_permissions would otherwise get a prompt on start. The
+-- rule is a regex over the path Hyprland checks, and it is only imported on
+-- the first launch, so it stays in place across config reloads.
+pcall(hl.permission, { binary = ".*/axyl-deck/plugins/.*", type = "plugin", mode = "allow" })
+if hl.plugin and hl.plugin.load then
+  if plugin_built("hyprgrass") then
+    hl.plugin.load(plugin_dir .. "/hyprgrass.so")
+  end
+  if plugin_built("hymission") then
+    hl.plugin.load(plugin_dir .. "/hymission.so")
+  end
+end
+
+-- Native touch workspace swipe: it is the only swipe Hyprland animates 1:1
+-- under the finger, and it only starts from the left/right screen edge.
+-- Native options are not reset between Lua config passes, so the inactive
+-- state has to switch the swipe off explicitly.
+hl.config({
+  gestures = {
+    workspace_swipe_touch        = gestures_active,
+    workspace_swipe_touch_invert = false,
+    workspace_swipe_cancel_ratio = 0.15,
+  },
+})
+
+local hyprgrass = hl.plugin and hl.plugin.hyprgrass
+if hyprgrass then
+  hl.config({
+    plugin = {
+      hyprgrass = {
+        -- 1-10 from the Deck app; hyprgrass treats this as swipe distance.
+        sensitivity = gesture_sensitivity * 0.5,
+        long_press_delay = 400,
+        -- In pixels. The panel is 1280x800, so the stock 10 px band is under
+        -- 2 mm and a fingertip rarely starts inside it.
+        edge_margin = 48,
+        hold_touches = true,
+        hold_touches_delay = 40,
+        resize_on_border_long_press = false,
+      },
+    },
+  })
+end
+
+if gestures_active and hyprgrass then
+  local cli = local_bin("axyl-deck-gesture")
+  local function run(action)
+    if not gesture_allowed() then return end
+    hl.exec_cmd(cli .. " " .. action)
+  end
+
+  -- One finger up from the bottom edge: overview.
+  hyprgrass.bind({
+    pattern = { kind = "edge", origin = "down", direction = "up" },
+    action = function() run("overview") end,
+  })
+
+  -- Two fingers up from the bottom edge: on-screen keyboard.
+  hyprgrass.bind({
+    pattern = { kind = "edge", origin = "down", direction = "up", fingers = 2 },
+    action = function() run("osk") end,
+  })
+
+  -- Three fingers down: close the window under the gesture.
+  hyprgrass.bind({
+    pattern = { kind = "swipe", fingers = 3, direction = "down" },
+    action = function() run("close") end,
+  })
+
+  -- Three fingers sideways: the Rofi window list.
+  hyprgrass.bind({
+    pattern = { kind = "swipe", fingers = 3, direction = "left" },
+    action = function() run("switcher") end,
+  })
+  hyprgrass.bind({
+    pattern = { kind = "swipe", fingers = 3, direction = "right" },
+    action = function() run("switcher") end,
+  })
+
+  -- Three finger tap: region screenshot.
+  hyprgrass.bind({
+    pattern = { kind = "tap", fingers = 3 },
+    action = function() run("screenshot") end,
+  })
+
+  -- Two finger hold: grab the window. hyprgrass calls this action on press
+  -- and on release, and `hl.dsp.window.drag()` begins on the press and ends
+  -- on the release; the helper also tells the watcher daemon to follow the
+  -- finger to a screen edge, where it moves the window to that workspace.
+  hyprgrass.bind({
+    pattern = { kind = "longpress", fingers = 2 },
+    mouse = true,
+    action = function()
+      if not gesture_allowed() then return end
+      hl.dsp.window.drag()()
+      hl.exec_cmd(cli .. " drag")
+    end,
+  })
+end
+
 -- The stock Super+W browser bind points at Brave, which the Deck may not have.
 -- hl.bind appends, so the original binds must be removed first.
 pcall(hl.unbind, "SUPER + W")
@@ -82,8 +252,20 @@ hl.window_rule({
 -- reads the controller's HID reports and injects real uinput keyboard/mouse
 -- events, because Steam Input injects through XTest, which never reaches native
 -- Wayland windows. Steam stays in the background for Big Picture.
+--
+-- The gesture watcher pauses the touch workspace swipe over fullscreen windows
+-- and turns a window drag that reaches a screen edge into a workspace move. It
+-- reads the gesture state itself, so it also works when gestures are switched
+-- on later from the Deck app (which reloads this config).
 hl.on("hyprland.start", function()
   hl.exec_cmd("axyl-powerd")
   hl.exec_cmd("axyl-deck-input")
+  hl.exec_cmd(local_bin("axyl-deck-gesture-watch"))
   hl.exec_cmd("steam -silent")
 end)
+
+-- Super + Tab is the keyboard path to the same overview as the bottom edge
+-- swipe; grouping is still on Super + Shift + Tab and Super + Ctrl + Tab.
+pcall(hl.unbind, "SUPER + TAB")
+hl.bind("SUPER + TAB", hl.dsp.exec_cmd(local_bin("axyl-deck-gesture") .. " overview"),
+  { description = "Window overview" })

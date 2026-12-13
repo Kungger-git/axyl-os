@@ -38,6 +38,11 @@ pill and physical control does, with diagrams.
   through the embedded controller.
 - Renders the opencode palette in **`hypr` scope**, so KDE, Qt6ct, GTK and the
   KDE colour scheme are never restyled.
+- Installs **touch gestures** for the Deck panel: bottom-edge swipe for a Mission
+  Control overview, edge swipe for workspaces, two-finger grab-and-drag, and
+  three-finger app switcher / close / screenshot. `hyprgrass` and `hymission` are
+  built for the installed Hyprland, and the boot repair rebuilds them when an
+  update changes its ABI.
 - Carries the four Axyl designs from `master` (`ember`, `glacier`, `amber`,
   `violet`); `SUPER + SHIFT + T` previews them live and `themes.py set <name>`
   persists one. The look stays inside the Hyprland session.
@@ -59,7 +64,9 @@ KDE's configuration is left untouched and `DefaultLoginMode` is never changed.
 - At least ~600 MB free on `/` (the installer aborts below 350 MB). With a USB
   Wi-Fi dongle plugged in, ~400 MB more are needed while the driver builds; the
   headers are removed again afterwards, and the build is skipped with a warning
-  when there is not enough room.
+  when there is not enough room. The gesture plugins add a few minutes of build
+  time (`make`, `cmake`, `meson`, `ninja`, `hyprwayland-scanner` and the GTK4
+  headers are installed from the SteamOS repos when missing).
 - The `deck` user's password, for `sudo`.
 
 Hyprland 0.56 on SteamOS reads the Lua config (`~/.config/hypr/hyprland.lua`);
@@ -135,6 +142,11 @@ the rtw88 blacklist when the out-of-tree modules vanished with `/usr`, so the
 internal card works again with the in-kernel driver, and the staged
 `install.sh --repair` then rebuilds the patched one while the dongle is plugged
 in.
+
+The touch gesture plugins (`hyprgrass`, `hymission`) are compiled against the
+exact Hyprland ABI. The repair also compares their build stamp with the installed
+Hyprland and rebuilds them when an update changed the compositor, so the bottom
+edge keeps opening the overview instead of silently falling back.
 
 Check the state without changing anything:
 
@@ -290,6 +302,13 @@ button.
 | Touchscreen | Pointer and tapping; rotated to match the panel (`touchdevice.transform = 3`) |
 | Touchpad input options | Tap-to-click, natural scroll, clickfinger |
 | Four-finger horizontal swipe | Previous / next workspace |
+| One-finger swipe up from the bottom edge | Overview (Mission Control style) |
+| One-finger swipe inward from the left / right edge | Previous / next workspace (follows the finger) |
+| Two-finger swipe up from the bottom edge | On-screen keyboard |
+| Two-finger hold, then drag | Grab the window; drag it to a left/right edge to move it to that workspace |
+| Three-finger swipe left / right | Window switcher |
+| Three-finger swipe down | Close the focused window |
+| Three-finger tap | Region screenshot |
 | D-pad | Arrow keys: move focus |
 | Left / right stick | Arrow keys: move focus |
 | A / B | Enter / Escape |
@@ -308,6 +327,7 @@ button.
 | `SUPER + Return` | Foot terminal |
 | `SUPER + D` | Rofi launcher |
 | `SUPER + A` | Rofi window switcher |
+| `SUPER + Tab` | Overview (same as the bottom-edge swipe) |
 | `SUPER + W` / `SUPER + SHIFT + W` | Steam Big Picture |
 | `SUPER + E` | Dolphin |
 | `SUPER + SHIFT + K` / `SUPER + CTRL + K` | On-screen keyboard |
@@ -377,6 +397,62 @@ installer copies a vendored `us.yaml` to
 The `KB` pill in Waybar taps through to `axyl-osk toggle`. Touch input is rotated
 to match the panel, so taps land where you put your finger; the same transform
 also makes every other on-screen target reachable with the touchscreen.
+
+### Touch gestures
+
+Gestures come from the [hyprgrass](https://github.com/horriblename/hyprgrass)
+plugin; the overview is [hymission](https://github.com/gfhdhytghd/hymission).
+Both are compiled for the exact Hyprland build, so `install.sh` builds them and
+the boot repair rebuilds them after a SteamOS update.
+
+| Gesture | Action |
+|---|---|
+| One finger, swipe up from the bottom edge | Overview (Mission Control style); `SUPER + Tab` does the same |
+| One finger, swipe inward from the left / right edge | Previous / next workspace; Hyprland's native touch swipe follows the finger 1:1 |
+| Two fingers, swipe up from the bottom edge | On-screen keyboard |
+| Two fingers, press and hold, then drag | Grab the window under the fingers and move it; drag it to a left/right edge to move it to the next workspace |
+| Three fingers, swipe left / right | Rofi window switcher |
+| Three fingers, swipe down | Close the focused window |
+| Three-finger tap | Region screenshot |
+
+Gestures are on by default and can be switched off, or made more or less
+sensitive, in **Deck Controls** (`axyl-switch controls`):
+
+```bash
+axyl-deck-gesture status          # state, plugins, current ABI
+axyl-deck-gesture off             # disable every touch gesture
+axyl-deck-gesture on              # enable them again
+axyl-deck-gesture sensitivity 7   # 1 (long swipes) .. 10 (short swipes)
+axyl-deck-gesture overview        # open the overview (also the Rofi fallback)
+```
+
+While a fullscreen window is focused the gesture bindings are removed and the
+native touch swipe is switched off, so a fullscreen game or video keeps every
+touch. `axyl-deck-gesture-watch` follows the focused window and reloads the
+config when fullscreen is entered or left. The state lives in
+`~/.local/state/axyl-deck/{gestures,gesture-sensitivity}`; the watcher tracks
+the fullscreen marker in the same directory.
+
+If the plugins are missing or no longer match Hyprland (for example after an
+update the repair did not reach), the session keeps working: the native
+left/right edge swipe still changes workspaces, the bottom-edge swipe opens the
+Rofi window list when only `hymission` is gone, and every keybinding stays. The
+remaining hyprgrass gestures simply do nothing until the plugins are rebuilt:
+
+```bash
+sudo axyl-deck-gesture-plugins build    # also installs the build dependencies
+axyl-deck-gesture-plugins status        # build state without changing anything
+```
+
+The build generates Hyprland headers with `hyprpm update`, then compiles both
+plugins into `~/.local/share/axyl-deck/plugins/`. Nothing is installed into
+`/usr`; the plugin `.so` files and their ABI stamp survive a SteamOS update so
+the repair can compare and rebuild them.
+
+Note that the three-finger gestures are claimed before the application sees
+them — that is why window drag uses **two** fingers instead of a long press on
+one finger, which would fight text selection in the app. If you prefer the
+application's own three-finger gestures, switch gestures off.
 
 ### Lock screen is disabled
 
@@ -451,6 +527,9 @@ steamdeck/
   bin/axyl-osk                        squeekboard/wvkbd toggle
   bin/axyl-powerd                     Deck power-key daemon (short press menu)
   bin/axyl-deck-input                 Deck controller to uinput bridge
+  bin/axyl-deck-gesture               touch gesture actions + state
+  bin/axyl-deck-gesture-watch         fullscreen/workspace gesture watcher
+  bin/axyl-deck-gesture-plugins       build hyprgrass + hymission for this Hyprland
   bin/axyl-wifi                       patched rtw88 driver for USB dongles
   wifi/rtw88-rfe7.patch               RFE type 7 support for rtw8821c
   wifi/rtw88.conf                     modprobe blacklist for in-kernel rtw88
@@ -473,6 +552,12 @@ Runtime state lives in `~/.local/state/axyl-deck/`:
 | `keyboard.log` | on-screen keyboard events |
 | `power.log` | power-key presses and menu actions |
 | `power.lock` | PID of the running power-key daemon |
+| `gestures` | `on` or `off`; the gesture state the app and the session share |
+| `gesture-sensitivity` | gesture sensitivity, `1` (low) .. `10` (high) |
+| `drag` | present while a two-finger window drag is in progress |
+| `fullscreen` | present while a fullscreen window is focused; the config registers no gesture binds then |
+| `gestures.log` | gesture actions, skipped gestures and drag-to-edge moves |
+| `gesture-build.log` | latest `axyl-deck-gesture-plugins` build output |
 | `launcher.log` | desktop-icon checks and repairs |
 | `packages-before.txt` | package set at install time |
 | `tree/` | staged copy used by **Repair** |

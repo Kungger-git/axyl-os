@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Axyl Deck -- touch gesture actions for the Hyprland session.
+
+The gesture bindings live in ~/.config/hypr/conf/device.lua and are handled by
+the hyprgrass plugin; this script is what they run. Keeping the actions here
+means the toggle, the fullscreen pause and the fallbacks are all in one place.
+
+    axyl-deck-gesture overview      Mission Control style overview (hymission)
+    axyl-deck-gesture switcher      window switcher (Rofi)
+    axyl-deck-gesture close         close the focused window
+    axyl-deck-gesture screenshot    region screenshot
+    axyl-deck-gesture osk           on-screen keyboard
+    axyl-deck-gesture drag          start or stop the drag-to-workspace watcher
+    axyl-deck-gesture toggle        enable/disable touch gestures
+    axyl-deck-gesture on|off        set the touch gesture state
+    axyl-deck-gesture sensitivity N set the gesture sensitivity (1-10)
+    axyl-deck-gesture status        print the gesture state
+
+Every action except toggle/status is a no-op while gestures are disabled or a
+fullscreen window is focused.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+STATE = HOME / ".local/state/axyl-deck"
+PLUGINS = HOME / ".local/share/axyl-deck/plugins"
+LOG = STATE / "gestures.log"
+ENABLED = STATE / "gestures"
+SENSITIVITY = STATE / "gesture-sensitivity"
+DRAG = STATE / "drag"
+
+ROFI_WINDOWS = ["rofi", "-show", "window", "-theme", str(HOME / ".config/rofi/style.rasi")]
+
+DEFAULT_SENSITIVITY = 5
+LOG_LIMIT = 128 * 1024
+
+
+def local_helper(name: str) -> str:
+    # The session adds ~/.local/bin to PATH, but the Deck app and Rofi can run
+    # this script with a bare environment, so prefer the known path.
+    path = HOME / ".local/bin" / name
+    if path.is_file() and os.access(path, os.X_OK):
+        return str(path)
+    return name
+
+
+def log(message: str) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    try:
+        if LOG.is_file() and LOG.stat().st_size > LOG_LIMIT:
+            LOG.write_text(LOG.read_text(errors="replace")[-LOG_LIMIT // 2:])
+    except OSError:
+        pass
+    try:
+        with LOG.open("a") as handle:
+            handle.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), message))
+    except OSError:
+        pass
+
+
+def notify(message: str) -> None:
+    if not shutil_which("notify-send"):
+        return
+    subprocess.run(
+        ["notify-send", "-a", "Axyl Gestures", "-t", "2500", message],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+
+def shutil_which(name: str) -> str | None:
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = Path(directory) / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def hyprctl_json(*args: str):
+    try:
+        result = subprocess.run(
+            ["hyprctl", "-j", *args], capture_output=True, text=True, timeout=4, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def hyprctl_eval(code: str) -> bool:
+    try:
+        result = subprocess.run(
+            ["hyprctl", "eval", code], capture_output=True, text=True, timeout=4, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log("eval failed: %s" % exc)
+        return False
+    answer = (result.stdout or "").strip()
+    if result.returncode != 0 or answer != "ok":
+        log("eval %r -> rc=%s %r %r" % (code, result.returncode, answer, result.stderr.strip()))
+        return False
+    return True
+
+
+def read_setting(path: Path, fallback: str) -> str:
+    try:
+        value = path.read_text().strip()
+    except OSError:
+        return fallback
+    return value or fallback
+
+
+def gestures_enabled() -> bool:
+    return read_setting(ENABLED, "on").lower() != "off"
+
+
+def fullscreen_focused() -> bool:
+    window = hyprctl_json("activewindow")
+    if not isinstance(window, dict):
+        return False
+    try:
+        return int(window.get("fullscreen", 0)) >= 2
+    except (TypeError, ValueError):
+        return False
+
+
+def plugin_loaded(name: str) -> bool:
+    plugins = hyprctl_json("plugin", "list")
+    if not isinstance(plugins, list):
+        return False
+    return any(isinstance(entry, dict) and entry.get("name") == name for entry in plugins)
+
+
+def allowed() -> bool:
+    if not gestures_enabled():
+        log("skipped: gestures disabled")
+        return False
+    if fullscreen_focused():
+        log("skipped: fullscreen window focused")
+        return False
+    return True
+
+
+def spawn(command: list[str]) -> bool:
+    try:
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        log("could not run %s: %s" % (command[0], exc))
+        return False
+    return True
+
+
+def overview() -> int:
+    if not allowed():
+        return 0
+    if plugin_loaded("hymission") and hyprctl_eval("hl.plugin.hymission.toggle()"):
+        log("overview toggled")
+        return 0
+    log("overview falling back to the Rofi window list")
+    spawn(ROFI_WINDOWS)
+    return 0
+
+
+def switcher() -> int:
+    if not allowed():
+        return 0
+    log("window switcher")
+    spawn(ROFI_WINDOWS)
+    return 0
+
+
+def close_window() -> int:
+    if not allowed():
+        return 0
+    if not hyprctl_eval("hl.dispatch(hl.dsp.window.close())"):
+        return 1
+    log("closed the focused window")
+    return 0
+
+
+def screenshot() -> int:
+    if not allowed():
+        return 0
+    log("screenshot region")
+    spawn([local_helper("screenshot"), "region"])
+    return 0
+
+
+def osk() -> int:
+    if not allowed():
+        return 0
+    log("on-screen keyboard")
+    spawn([local_helper("axyl-osk"), "toggle"])
+    return 0
+
+
+def drag() -> int:
+    """Toggle the drag marker the watcher daemon follows."""
+    if not gestures_enabled() or fullscreen_focused():
+        # The Lua binding still starts the drag; only the workspace chase is
+        # skipped, so the marker must not be left behind either.
+        DRAG.unlink(missing_ok=True)
+        log("drag: skipped")
+        return 0
+    if DRAG.exists():
+        DRAG.unlink(missing_ok=True)
+        log("drag: stop")
+    else:
+        STATE.mkdir(parents=True, exist_ok=True)
+        DRAG.write_text("%d\n" % os.getpid())
+        log("drag: start")
+    return 0
+
+
+def set_enabled(value: bool) -> int:
+    STATE.mkdir(parents=True, exist_ok=True)
+    ENABLED.write_text("on\n" if value else "off\n")
+    DRAG.unlink(missing_ok=True)
+    if value and not (PLUGINS / "hyprgrass.so").is_file():
+        notify("Touch gestures need a rebuild: run axyl-deck-gesture-plugins build")
+        log("enabled without the hyprgrass plugin")
+    log("gestures %s" % ("on" if value else "off"))
+    if shutil_which("hyprctl"):
+        try:
+            subprocess.run(
+                ["hyprctl", "reload"], capture_output=True, text=True, timeout=10, check=False
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            log("reload failed: %s" % exc)
+    notify("Touch gestures %s" % ("enabled" if value else "disabled"))
+    return 0
+
+
+def toggle() -> int:
+    return set_enabled(not gestures_enabled())
+
+
+def set_sensitivity(value: str) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        print("sensitivity must be an integer between 1 and 10", file=sys.stderr)
+        return 2
+    number = max(1, min(10, number))
+    STATE.mkdir(parents=True, exist_ok=True)
+    SENSITIVITY.write_text("%d\n" % number)
+    log("sensitivity %d" % number)
+    if shutil_which("hyprctl"):
+        try:
+            subprocess.run(
+                ["hyprctl", "reload"], capture_output=True, text=True, timeout=10, check=False
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            log("reload failed: %s" % exc)
+    return 0
+
+
+def one_line(path: Path, fallback: str) -> str:
+    try:
+        lines = path.read_text(errors="replace").strip().splitlines()
+    except OSError:
+        return fallback
+    return lines[-1] if lines else fallback
+
+
+def status() -> int:
+    hyprgrass = (PLUGINS / "hyprgrass.so").is_file()
+    hymission = (PLUGINS / "hymission.so").is_file()
+    stamp = one_line(PLUGINS / "abi", "")
+    print("gestures:     %s" % ("on" if gestures_enabled() else "off"))
+    print("sensitivity:  %s" % read_setting(SENSITIVITY, str(DEFAULT_SENSITIVITY)))
+    print("plugins:      hyprgrass=%s hymission=%s" % (
+        "yes" if hyprgrass else "no", "yes" if hymission else "no"))
+    print("built for:    %s" % (stamp or "not built"))
+    if shutil_which("hyprctl"):
+        print("loaded:       hyprgrass=%s hymission=%s" % (
+            "yes" if plugin_loaded("hyprgrass") else "no",
+            "yes" if plugin_loaded("hymission") else "no"))
+        print("fullscreen:   %s" % ("yes" if fullscreen_focused() else "no"))
+    return 0
+
+
+ACTIONS = {
+    "overview": overview,
+    "switcher": switcher,
+    "close": close_window,
+    "screenshot": screenshot,
+    "osk": osk,
+    "drag": drag,
+    "toggle": toggle,
+    "on": lambda: set_enabled(True),
+    "off": lambda: set_enabled(False),
+    "status": status,
+}
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    action = argv[1]
+    if action == "sensitivity":
+        return set_sensitivity(argv[2] if len(argv) > 2 else "")
+    handler = ACTIONS.get(action)
+    if handler is None:
+        print("unknown action: %s" % action, file=sys.stderr)
+        return 2
+    return handler()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

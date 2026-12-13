@@ -216,6 +216,23 @@ install_wifi() {
     fi
 }
 
+# --------------------------------------------------------------- gestures ---
+install_gestures() {
+    # Optional: without the plugins the session still runs, the bottom edge
+    # swipe just opens the Rofi window list instead of the overview.
+    local args=() runner=()
+    ((SKIP_PACKAGES)) && args+=(--no-packages)
+    [[ $EUID -eq 0 ]] || runner=(sudo)
+    log "Building the touch gesture plugins (hyprgrass, hymission)"
+    if "${runner[@]}" env AXYL_TARGET_USER="$TARGET_USER" AXYL_TARGET_HOME="$TARGET_HOME" \
+            "$SCRIPT_DIR/bin/axyl-deck-gesture-plugins" ensure "${args[@]}"; then
+        log "Touch gestures are ready"
+    else
+        warn "the touch gesture plugins could not be built"
+        warn "the desktop still works; retry with: sudo axyl-deck-gesture-plugins build"
+    fi
+}
+
 # -------------------------------------------------------------------- system ---
 install_sddm_config() {
     # SDDM only looks in /usr/local/share/wayland-sessions and
@@ -296,6 +313,24 @@ echo "=== axyl-deck-repair $(date -Is) ==="
 WIFI_CONF=/etc/modprobe.d/axyl-rtw88.conf
 WIFI_MISSING=0
 
+# The gesture plugins are ABI-locked to Hyprland. An update that keeps the
+# packages but changes the compositor leaves them unloadable, so compare the
+# built ABI with the new one and repair when they differ. A build that already
+# failed for this exact ABI is not retried on every boot.
+GESTURE_PLUGINS="$TARGET_HOME/.local/share/axyl-deck/plugins"
+GESTURES_STALE=0
+if command -v Hyprland >/dev/null 2>&1; then
+    CURRENT_ABI="$(Hyprland --version-json 2>/dev/null \
+        | sed -n 's/.*"abiHash": *"\([^"]*\)".*/\1/p' | head -1)"
+    BUILT_ABI="$(head -1 "$GESTURE_PLUGINS/abi" 2>/dev/null || true)"
+    FAILED_ABI="$(head -1 "$GESTURE_PLUGINS/abi-failed" 2>/dev/null || true)"
+    if [[ -n "$CURRENT_ABI" && "$FAILED_ABI" != "$CURRENT_ABI" \
+          && ( "$CURRENT_ABI" != "$BUILT_ABI" || ! -f "$GESTURE_PLUGINS/hyprgrass.so" ) ]]; then
+        echo "gesture plugins are not built for $CURRENT_ABI (built: ${BUILT_ABI:-never})"
+        GESTURES_STALE=1
+    fi
+fi
+
 # A SteamOS update replaces /usr and takes the out-of-tree rtw88 modules with
 # it, but the blacklist in /etc survives. Without this the Deck boots with no
 # Wi-Fi at all, so drop the blacklist and use the in-kernel driver until the
@@ -308,11 +343,11 @@ if [[ -f "$WIFI_CONF" ]] && ! modinfo -k "$(uname -r)" rtw_8821cu >/dev/null 2>&
 fi
 
 if command -v Hyprland >/dev/null 2>&1 || command -v start-hyprland >/dev/null 2>&1; then
-    if [[ $WIFI_MISSING -eq 0 ]]; then
+    if [[ $WIFI_MISSING -eq 0 && $GESTURES_STALE -eq 0 ]]; then
         echo "packages are present; nothing to repair"
         exit 0
     fi
-    echo "the Wi-Fi driver is missing; continuing with the repair"
+    echo "the Wi-Fi driver or the gesture plugins need a rebuild; continuing"
 fi
 
 if command -v nm-online >/dev/null 2>&1; then
@@ -343,7 +378,8 @@ Before=sddm.service
 [Service]
 Type=oneshot
 ExecStart=/etc/axyl-deck/repair.sh
-TimeoutStartSec=1200
+# Rebuilding the Hyprland headers for the gesture plugins is the slow part.
+TimeoutStartSec=2400
 Nice=10
 
 [Install]
@@ -379,7 +415,9 @@ remove_legacy_entries() {
     as_root rmdir "$TARGET_HOME/.local/share/wayland-sessions" 2>/dev/null || true
     local name link
     for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk \
-                axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi; do
+                axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi \
+                axyl-deck-gesture axyl-deck-gesture-watch \
+                axyl-deck-gesture-plugins; do
         link="/usr/local/bin/$name"
         [[ -L "$link" ]] || continue
         [[ "$(readlink "$link")" == "$TARGET_HOME"/* ]] || continue
@@ -415,6 +453,8 @@ backup_user() {
         .local/bin/axyl-switch .local/bin/axyl-deck .local/bin/axyl-osk \
         .local/bin/axyl-powerd .local/bin/axyl-deck-launch \
         .local/bin/axyl-deck-input \
+        .local/bin/axyl-deck-gesture .local/bin/axyl-deck-gesture-watch \
+        .local/bin/axyl-deck-gesture-plugins \
         .local/bin/axyl-hyprland-session .local/bin/screenshot \
         .local/bin/start-audio.sh .local/bin/waybar-battery \
         .local/bin/hypr-effects .local/bin/timer \
@@ -536,6 +576,11 @@ validate() {
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-input" ]] || missing+=("axyl-deck-input")
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-launch" ]] || missing+=("axyl-deck-launch")
     [[ -x "$TARGET_HOME/.local/bin/axyl-wifi" ]] || missing+=("axyl-wifi")
+    [[ -x "$TARGET_HOME/.local/bin/axyl-deck-gesture" ]] || missing+=("axyl-deck-gesture")
+    [[ -x "$TARGET_HOME/.local/bin/axyl-deck-gesture-watch" ]] \
+        || missing+=("axyl-deck-gesture-watch")
+    [[ -f "$TARGET_HOME/.local/share/axyl-deck/plugins/hyprgrass.so" ]] \
+        || warn "touch gestures are not built; run: sudo axyl-deck-gesture-plugins build"
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
@@ -594,6 +639,7 @@ if [[ $EUID -eq 0 ]]; then
         fi
         install_system
         install_wifi
+        install_gestures
         log "Switching to $TARGET_USER for the user configuration"
         user_args=(--user-only --yes --user "$TARGET_USER")
         [[ $REPAIR -eq 1 ]] && user_args+=(--repair)
@@ -621,6 +667,7 @@ if [[ $USER_ONLY -eq 0 ]]; then
     fi
     install_system
     install_wifi
+    install_gestures
 fi
 
 user_phase

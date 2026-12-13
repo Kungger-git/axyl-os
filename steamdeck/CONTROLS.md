@@ -110,6 +110,10 @@ The switch is one-shot: a crash or power cycle always lands in Game Mode.
 | 13 | Volume / Ports | Hardware volume, dock and headphones |
 | — | L4 / L5 | Toggle floating / toggle fullscreen |
 | — | R4 / R5 | Screenshot region / clipboard history |
+| — | Touchscreen, bottom edge | Swipe up: overview. Two fingers: on-screen keyboard |
+| — | Touchscreen, left / right edge | Swipe inward: previous / next workspace |
+| — | Touchscreen, two fingers | Press and hold, then drag a window to an edge to move it |
+| — | Touchscreen, three fingers | Left / right: window switcher. Down: close. Tap: screenshot |
 
 The back paddles are on the rear of the Deck, so the picture does not badge
 them. Steam may also act on the Steam and Quick Access buttons because it reads
@@ -197,6 +201,10 @@ Mode and KDE are untouched. Its log is
 | Switch between open windows | **View** (window switcher) |
 | Change the desktop look | `SUPER + SHIFT + T` (four designs, previewed live) |
 | Type without a keyboard | **KB** in Waybar, or `SUPER + SHIFT + K` |
+| See every open window at once | Swipe up from the bottom edge, or `SUPER + Tab` |
+| Close the window you are using | Three-finger swipe down on the touchscreen |
+| Move a window to the next workspace | Two-finger hold, then drag it to the left / right edge |
+| Turn touch gestures off | **Deck Controls** → **Touch gestures** |
 | Use only the Deck buttons | The controller bridge handles them automatically (section 6) |
 | Take a screenshot | **R4**, or `SUPER + SHIFT + C` |
 | Change TDP / fan / brightness | **Quick Access**, or the **Deck Controls** app button |
@@ -226,6 +234,10 @@ Mode and KDE are untouched. Its log is
 - **Deck buttons do nothing:** the controller bridge is not running. Run
   `axyl-deck-input --check` and read `~/.local/state/axyl-deck/input.log`; re-run
   **Setup / Repair** if it is missing.
+- **Touch gestures do nothing (or open the Rofi list instead of the overview):**
+  the plugins are missing or were built for an older Hyprland. Run
+  `axyl-deck-gesture status`, then `sudo axyl-deck-gesture-plugins build` or
+  **Setup / Repair**, and start a new session.
 - **Lock screen:** intentionally disabled. `SUPER + L` explains why; use the
   power menu → **Sleep** instead.
 
@@ -241,6 +253,7 @@ shared Axyl binds plus the three Deck desktop targets.
 | `SUPER + Return` | Foot terminal |
 | `SUPER + D` | Rofi launcher |
 | `SUPER + A` | Window switcher |
+| `SUPER + Tab` | Overview (same as the bottom-edge swipe) |
 | `SUPER + W` | Steam Big Picture |
 | `SUPER + E` | Dolphin |
 | `SUPER + Q` | Close window |

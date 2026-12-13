@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Axyl Deck -- touch gesture watcher.
+
+Two jobs that the Hyprland configuration cannot do on its own:
+
+1. Pause gestures over a fullscreen window. hyprgrass claims a touch as soon
+   as one of its binds matches, so the binds have to be absent while a game or
+   video owns the screen. This daemon writes `~/.local/state/axyl-deck/fullscreen`
+   and reloads the config, which registers or skips the binds. Hyprland's
+   native touch workspace swipe is switched off at the same time; it is the
+   only 1:1 finger-following swipe, so it stays on everywhere else.
+
+2. Move a window to the neighbouring workspace when a two-finger drag reaches a
+   screen edge. hyprgrass drags the window under the finger; this daemon turns
+   that into `hl.dsp.window.move()`, which switches the workspace with the
+   window. The marker file is written by `axyl-deck-gesture drag`.
+
+Started by Hyprland on hyprland.start through ~/.config/hypr/conf/device.lua,
+so it also stops when the session stops. A lock file keeps it single-instance
+across config reloads.
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import select
+import socket
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+STATE = HOME / ".local/state/axyl-deck"
+LOG = STATE / "gestures.log"
+ENABLED = STATE / "gestures"
+DRAG = STATE / "drag"
+FULLSCREEN = STATE / "fullscreen"
+LOCK = STATE / "gesture-watch.lock"
+
+EDGE_PX = 28
+REARM_PX = 90
+DWELL = 0.35
+COOLDOWN = 0.9
+MAX_MOVES = 6
+POLL = 0.08
+DISCARD_WINDOW = 1.5
+LOG_LIMIT = 128 * 1024
+
+
+def log(message: str) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    try:
+        if LOG.is_file() and LOG.stat().st_size > LOG_LIMIT:
+            LOG.write_text(LOG.read_text(errors="replace")[-LOG_LIMIT // 2:])
+    except OSError:
+        pass
+    try:
+        with LOG.open("a") as handle:
+            handle.write("%s watch: %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), message))
+    except OSError:
+        pass
+
+
+def gestures_enabled() -> bool:
+    try:
+        return ENABLED.read_text().strip().lower() != "off"
+    except OSError:
+        return True
+
+
+def instance_dir() -> Path | None:
+    signature = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    base = Path(runtime) / "hypr"
+    if signature:
+        candidate = base / signature
+        if candidate.is_dir():
+            return candidate
+    try:
+        dirs = [entry for entry in base.iterdir() if entry.is_dir()]
+    except OSError:
+        return None
+    dirs.sort(key=lambda entry: entry.stat().st_mtime, reverse=True)
+    return dirs[0] if dirs else None
+
+
+def request(directory: Path, command: str) -> str:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(3)
+            client.connect(str(directory / ".socket.sock"))
+            client.sendall(command.encode())
+            chunks = []
+            while True:
+                chunk = client.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            return b"".join(chunks).decode(errors="replace")
+    except (OSError, socket.timeout):
+        return ""
+
+
+def json_request(directory: Path, command: str):
+    answer = request(directory, "j/" + command).strip()
+    if not answer:
+        return None
+    try:
+        return json.loads(answer)
+    except json.JSONDecodeError:
+        return None
+
+
+def fullscreen_focused(directory: Path) -> bool:
+    window = json_request(directory, "activewindow")
+    if not isinstance(window, dict):
+        return False
+    try:
+        return int(window.get("fullscreen", 0)) >= 2
+    except (TypeError, ValueError):
+        return False
+
+
+def set_swipe_touch(directory: Path, enabled: bool) -> bool:
+    value = "true" if enabled else "false"
+    answer = request(
+        directory,
+        "eval hl.config({gestures = {workspace_swipe_touch = %s}})" % value,
+    ).strip()
+    if answer != "ok":
+        log("could not set workspace_swipe_touch=%s: %r" % (value, answer))
+        return False
+    log("workspace_swipe_touch=%s" % value)
+    return True
+
+
+class Watcher:
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self.applied: bool | None = None
+        self.monitors: list[dict] = []
+        self.monitors_at = 0.0
+        self.drag_seen = False
+        self.moves = 0
+        self.armed = True
+        self.entered: tuple[int, float] | None = None
+        self.cooldown_until = 0.0
+        self.discard_until = 0.0
+
+    def sync_fullscreen(self) -> None:
+        """Write the fullscreen marker and reload the config when it flips."""
+        fullscreen = fullscreen_focused(self.directory)
+        if fullscreen == FULLSCREEN.exists():
+            return
+        if fullscreen:
+            FULLSCREEN.write_text("1\n")
+        else:
+            FULLSCREEN.unlink(missing_ok=True)
+        log("fullscreen %s" % ("on" if fullscreen else "off"))
+        # The marker is kept current even while gestures are off, so turning
+        # them on over a fullscreen window cannot register the binds.
+        if not gestures_enabled():
+            return
+        log("reloading the gesture bindings")
+        answer = request(self.directory, "reload").strip()
+        if answer != "ok":
+            log("config reload failed: %r" % answer)
+
+    def apply_gestures(self, force: bool = False) -> None:
+        if not gestures_enabled():
+            self.applied = None
+            return
+        desired = not fullscreen_focused(self.directory)
+        if not force and desired == self.applied:
+            return
+        if set_swipe_touch(self.directory, desired):
+            self.applied = desired
+
+    def monitor_list(self) -> list[dict]:
+        now = time.monotonic()
+        if not self.monitors or now - self.monitors_at > 2.0:
+            monitors = json_request(self.directory, "monitors")
+            if isinstance(monitors, list):
+                self.monitors = monitors
+                self.monitors_at = now
+        return self.monitors
+
+    def monitor_at(self, x: float, y: float) -> dict | None:
+        for monitor in self.monitor_list():
+            try:
+                mx, my = float(monitor["x"]), float(monitor["y"])
+                mw, mh = float(monitor["width"]), float(monitor["height"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if mx <= x < mx + mw and my <= y < my + mh:
+                return monitor
+        monitors = self.monitor_list()
+        return monitors[0] if monitors else None
+
+    def start_drag(self) -> None:
+        log("drag started")
+        self.drag_seen = True
+        self.moves = 0
+        self.armed = True
+        self.entered = None
+        self.cooldown_until = 0.0
+
+    def stop_drag(self) -> None:
+        log("drag stopped")
+        self.drag_seen = False
+        self.entered = None
+
+    def discard_drag(self, reason: str) -> None:
+        """Drop the drag marker and ignore a marker that arrives late.
+
+        A config reload clears the hyprgrass bindings while the fingers are
+        still down, so the release callback may run against the new bind and
+        toggle the marker back on. Ignoring markers for a moment keeps that
+        from leaving a drag that nothing will ever stop.
+        """
+        had_marker = DRAG.exists() or self.drag_seen
+        DRAG.unlink(missing_ok=True)
+        if self.drag_seen:
+            self.stop_drag()
+        # Arm the ignore window even when nothing was discarded: the release
+        # callback of the interrupted gesture can arrive just after.
+        self.discard_until = time.monotonic() + DISCARD_WINDOW
+        if had_marker:
+            log("drag marker discarded: %s" % reason)
+
+    def move_window(self, direction: int) -> None:
+        workspace = "e+1" if direction > 0 else "e-1"
+        answer = request(
+            self.directory,
+            'dispatch hl.dsp.window.move({ workspace = "%s", follow = true })' % workspace,
+        ).strip()
+        if answer.startswith("ok"):
+            log("drag moved the window to workspace %s" % workspace)
+        else:
+            log("could not move the window to %s: %r" % (workspace, answer))
+        self.moves += 1
+        self.cooldown_until = time.monotonic() + COOLDOWN
+        self.armed = False
+
+    def poll_drag(self) -> None:
+        if not gestures_enabled():
+            if self.drag_seen:
+                self.stop_drag()
+            return
+        if not DRAG.exists():
+            if self.drag_seen:
+                self.stop_drag()
+            return
+        if time.monotonic() < self.discard_until:
+            DRAG.unlink(missing_ok=True)
+            return
+        if not self.drag_seen:
+            self.start_drag()
+
+        cursor = json_request(self.directory, "cursorpos")
+        if not isinstance(cursor, dict):
+            return
+        try:
+            x, y = float(cursor["x"]), float(cursor["y"])
+        except (KeyError, TypeError, ValueError):
+            return
+
+        monitor = self.monitor_at(x, y)
+        if monitor is None or self.moves >= MAX_MOVES:
+            return
+
+        try:
+            left = float(monitor["x"])
+            width = float(monitor["width"])
+        except (KeyError, TypeError, ValueError):
+            return
+        right = left + width
+
+        direction = 0
+        if x <= left + EDGE_PX:
+            direction = -1
+        elif x >= right - EDGE_PX:
+            direction = 1
+
+        if direction == 0:
+            self.entered = None
+            distance = min(abs(x - left), abs(right - x))
+            if distance > REARM_PX:
+                self.armed = True
+            return
+
+        now = time.monotonic()
+        if not self.armed or now < self.cooldown_until:
+            return
+        if self.entered is None or self.entered[0] != direction:
+            self.entered = (direction, now)
+            return
+        if now - self.entered[1] >= DWELL:
+            self.move_window(direction)
+
+
+def main() -> int:
+    STATE.mkdir(parents=True, exist_ok=True)
+    lock = LOCK.open("a+")
+    # A session restart can overlap with this process shutting down, so give
+    # the previous watcher a moment to notice its socket is gone.
+    for _ in range(20):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            time.sleep(0.5)
+    else:
+        return 0
+    lock.seek(0)
+    lock.truncate()
+    lock.write("%d\n" % os.getpid())
+    lock.flush()
+
+    # Bind to the instance that started us; a restarted compositor gets its own
+    # watcher from the new session's config.
+    directory = instance_dir()
+    if directory is None:
+        log("no Hyprland instance socket; exiting")
+        return 1
+
+    watcher = Watcher(directory)
+    if DRAG.exists():
+        # A drag cannot survive a session, so a marker here is a leftover from
+        # a crash; following it would move a window as soon as the pointer
+        # happens to sit at an edge.
+        DRAG.unlink(missing_ok=True)
+        log("removed a stale drag marker")
+    watcher.sync_fullscreen()
+    watcher.apply_gestures()
+    log("watching %s (gestures %s)" % (directory.name, "on" if gestures_enabled() else "off"))
+
+    failures = 0
+    while failures < 5:
+        try:
+            events = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            events.settimeout(2)
+            events.connect(str(directory / ".socket2.sock"))
+        except OSError:
+            failures += 1
+            time.sleep(1)
+            continue
+        failures = 0
+        connected_at = time.monotonic()
+
+        buffer = b""
+        try:
+            while True:
+                try:
+                    ready, _, _ = select.select([events], [], [], POLL)
+                except (OSError, ValueError):
+                    break
+                if ready:
+                    chunk = events.recv(65536)
+                    if not chunk:
+                        break
+                    buffer += chunk
+                    while b"\n" in buffer:
+                        line, buffer = buffer.split(b"\n", 1)
+                        event = line.decode(errors="replace")
+                        if event.startswith(("activewindow>>", "fullscreen>>", "workspace>>")):
+                            watcher.sync_fullscreen()
+                            watcher.apply_gestures()
+                        elif event.startswith("configreloaded>>"):
+                            # A reload clears the bindings, so a drag that was
+                            # in progress can never deliver its release event.
+                            watcher.discard_drag("config reloaded")
+                            # The config pass may have set the option itself;
+                            # re-assert what the current focus needs.
+                            watcher.sync_fullscreen()
+                            watcher.applied = None
+                            watcher.apply_gestures(force=True)
+                watcher.poll_drag()
+        except (OSError, socket.timeout):
+            pass
+        finally:
+            events.close()
+
+        # A compositor that has gone away never comes back on this socket, so
+        # give up instead of polling a dead instance forever. A single blip
+        # after a long connection is still retried.
+        failures = 0 if time.monotonic() - connected_at > 3 else failures + 1
+        log("event socket closed; reconnecting")
+        time.sleep(0.5)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

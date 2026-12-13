@@ -190,6 +190,9 @@ Entry points:
     needs ~400 MB free on `/`; below that it is skipped with a warning so the
     desktop repair still succeeds. It is also skipped when the running kernel
     already has the patched module.
+  - The root phase then runs `bin/axyl-deck-gesture-plugins ensure` (`sudo` when
+    the installer is not root). A failed plugin build is a warning, never a
+    failed install: the session falls back to the Rofi window list.
 - `steamdeck/bin/axyl-deck-launch` — desktop entry target. Verifies the user
   binaries, Hyprland config, session entry, `/etc` SDDM and `steamos-manager`
   config, repair unit and package commands; repairs automatically through the staged installer
@@ -199,8 +202,9 @@ Entry points:
   `axyl-wifi remove`, before the helper is deleted), then disables and removes
   the repair unit, the session
   entry, `/etc/sddm.conf.d/99-axyl-deck.conf`, the `steamos-manager` drop-in, the
-  app icon and any legacy `/usr/local/bin` symlinks; `--purge` also removes the
-  user config. Packages and backups are kept.
+  app icon and any legacy `/usr/local/bin` symlinks; it stops the gesture
+  watcher first. `--purge` also removes the user config, the built gesture
+  plugins and their state. Packages and backups are kept.
 - `steamdeck/bin/axyl-switch` — GTK3 app **and** CLI (`hyprland`, `kde`, `game`,
   `steam`, `terminal`, `keyboard`, `controls`, `status`, `logs`, `setup`).
 - `steamdeck/bin/axyl-hyprland-session` — SDDM session wrapper; sets the Qt/
@@ -215,6 +219,26 @@ Entry points:
 - `steamdeck/bin/axyl-deck-input` — controller bridge; reads the Deck's HID
   reports and injects uinput keyboard/mouse events so the D-pad, sticks and
   trackpads reach native Wayland clients; `--check` reports device state.
+- `steamdeck/bin/axyl-deck-gesture` — touch gesture actions (`overview`,
+  `switcher`, `close`, `screenshot`, `osk`, `drag`, `toggle`, `on`/`off`,
+  `sensitivity N`, `status`). Gates on
+  `~/.local/state/axyl-deck/{gestures,gesture-sensitivity}` and on a fullscreen
+  window, and falls back to `rofi -show window` when `hymission` is missing.
+- `steamdeck/bin/axyl-deck-gesture-watch` — started on `hyprland.start`; reads
+  `.socket2`, writes or removes `~/.local/state/axyl-deck/fullscreen` and
+  reloads the config when the focus enters or leaves fullscreen (hyprgrass
+  claims a touch as soon as a bind matches, so the binds are removed and
+  `gestures:workspace_swipe_touch` is switched off together), and follows the
+  two-finger drag marker to move a window to the neighbouring workspace at a
+  screen edge.
+- `steamdeck/bin/axyl-deck-gesture-plugins` — root-only builder for `hyprgrass`
+  and `hymission`. `hyprpm update` generates headers for the exact running
+  Hyprland commit (`XDG_RUNTIME_DIR` is required and `hyprpm add` cannot be
+  used without a live compositor), then meson/CMake build the plugins into
+  `~/.local/share/axyl-deck/plugins/` with an ABI stamp; `status` and `ensure`
+  skip a rebuild when the stamp matches. `hyprgrass` is required, `hymission`
+  is optional (Rofi fallback), and a Lua 5.5 `lua.pc` alias is generated when
+  only `lua5.5.pc` exists.
 - `steamdeck/bin/axyl-wifi` — patched out-of-tree `rtw88` for RTL8811CU/8821CU
   USB dongles. Builds `lwfinger/rtw88` at commit
   `f1dd7c3a5b87478ab23c3dbb1f8f0d6b82f3f71c` (sha256 `88077509…00e3`) against
@@ -250,11 +274,13 @@ that daemon. `/var` is its own ext4 filesystem and the repair unit lives in
 `/etc` — an overlay whose upperdir is `/var/lib/overlays/etc/upper` — so all of
 it survives an update.
 `axyl-deck-repair.service` runs before `sddm.service`; its script exits
-immediately while Hyprland is installed, otherwise waits up to 120 s for the
-network and runs the staged installer (`--repair --yes`); its log is
-`~/.local/state/axyl-deck/repair.log`. `axyl-deck-launch` stays the manual
-fallback. Downloaded packages are kept in
-`~/.local/share/axyl-deck/pkgcache` for that repair.
+immediately while Hyprland is installed and the Wi-Fi driver and gesture plugin
+ABI both still match, otherwise waits up to 120 s for the network and runs the
+staged installer (`--repair --yes`); its log is
+`~/.local/state/axyl-deck/repair.log`. It also compares the gesture plugin ABI
+stamp with `Hyprland --version-json` and repairs when an update changed the
+compositor. `axyl-deck-launch` stays the manual fallback. Downloaded packages
+are kept in `~/.local/share/axyl-deck/pkgcache` for that repair.
 
 The one Axyl-owned file outside `/etc` and `/var` is the patched Wi-Fi driver in
 `/usr/lib/modules/<kernel>/updates/axyl-rtw88` — modules cannot be loaded from
@@ -289,12 +315,30 @@ reports 800x1280 portrait and the Deck's panel is mounted rotated 180°), rotate
 the touchscreen with it (`input.touchdevice.transform = 3`; the digitizer reports
 the same native portrait frame), touchpad tuning, the four-finger workspace
 gesture, and rebinds
-`SUPER + W` (Steam Big Picture) and `SUPER + SHIFT + Escape` (return to Game
-Mode). It adds the Steam Input desktop targets `SUPER + SHIFT + Z` (Axyl Deck
-app) and `SUPER + Page_Up` / `SUPER + Page_Down` (previous / next workspace).
+`SUPER + W` (Steam Big Picture), `SUPER + SHIFT + Escape` (return to Game
+Mode) and `SUPER + TAB` (overview; the stock group-next bind is removed first).
+It adds the Steam Input desktop targets `SUPER + SHIFT + Z` (Axyl Deck app) and
+`SUPER + Page_Up` / `SUPER + Page_Down` (previous / next workspace).
 Because `hl.bind` appends, it first removes the stock binds with
-`pcall(hl.unbind, ...)`. It also autostarts `axyl-powerd`, `axyl-deck-input` and
-`steam -silent` on `hyprland.start`.
+`pcall(hl.unbind, ...)`. It also autostarts `axyl-powerd`, `axyl-deck-input`,
+`axyl-deck-gesture-watch` and `steam -silent` on `hyprland.start`.
+
+Touch gestures are loaded from the same file. It reads
+`~/.local/state/axyl-deck/gestures` (`on`/`off`) and `gesture-sensitivity`
+(1–10 → `plugin:hyprgrass:sensitivity` 0.5–5.0), calls
+`hl.plugin.load(~/.local/share/axyl-deck/plugins/{hyprgrass,hymission}.so)` when
+the files exist, and registers the `hyprgrass.bind` patterns only after the
+plugin namespace appears (Hyprland reloads once after the plugin set changes).
+The binds use **two** fingers for the long-press window drag so that a
+single-finger long press still reaches the application, three fingers for the
+switcher/close/tap actions, and the bottom edge for overview (1) and the
+on-screen keyboard (2). Every action calls `axyl-deck-gesture`, which re-checks
+the state file and the focused fullscreen window. A fullscreen window must not
+lose its touches, and hyprgrass claims a touch as soon as a bind matches, so
+the binds are only registered while the `fullscreen` marker is absent and
+`workspace_swipe_touch` follows the same flag; the watcher writes the marker
+and reloads the config on every fullscreen change, then forces a re-apply of
+the swipe option after `configreloaded`.
 
 The Deck profile renders in **`hypr` scope** (`AXYL_RENDER_SCOPE=hypr`, persisted
 in `~/.config/theme/scope`). `render.py` then skips `kdeglobals`, Qt6ct, GTK,
@@ -933,6 +977,11 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | Audio silent on Artix | no systemd user manager | `start-audio.sh` starts `pipewire`, `wireplumber`, `pipewire-pulse` directly and waits for the socket |
 | Locked screen ignores volume/brightness | binds missing `locked = true` | Keep it on media/volume/brightness binds |
 | Qt apps look unthemed | `QT_QPA_PLATFORMTHEME`/`QT_STYLE_OVERRIDE` unset | Session sets `qt6ct` + `kvantum`; `~/.config/environment.d/qt-theme.conf` mirrors it |
+| Touch gestures do nothing after a SteamOS update | `hyprgrass`/`hymission` are ABI-locked to Hyprland; the old `.so` is refused (logged, never a crash) | Run `axyl-deck-gesture status`; the boot repair rebuilds on an ABI change, or run `sudo axyl-deck-gesture-plugins build` and start a new session |
+| Bottom-edge swipe opens the Rofi window list | `hymission` is not loaded (not built or ABI mismatch) | `axyl-deck-gesture-plugins status`; the Rofi fallback is intentional |
+| Gestures still work over a fullscreen game | watcher not running, or `workspace_swipe_touch` was re-enabled by a reload | `pgrep -f axyl-deck-gesture-watch`; it writes `~/.local/state/axyl-deck/fullscreen` and reloads, and re-applies on `configreloaded`; check `~/.local/state/axyl-deck/gestures.log` |
+| `hyprpm update` reports no headers / missing deps | it needs `cmake cpio make hyprwayland-scanner pkgconf git gcc g++` and `XDG_RUNTIME_DIR` | `axyl-deck-gesture-plugins build` installs them and sets a private runtime dir; `hyprpm add` cannot work without a running compositor |
+| One-finger long press no longer selects text / drags | a one-finger `longpress` bind claims it before the app | Keep the window grab on **two** fingers (`device.lua`) |
 
 ### Build system
 

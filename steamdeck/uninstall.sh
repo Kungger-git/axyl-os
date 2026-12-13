@@ -43,9 +43,11 @@ if [[ -x "$TARGET_HOME/.local/bin/axyl-wifi" ]]; then
         || echo "warning: could not remove the Wi-Fi driver" >&2
 fi
 
-# Stop the power-key and controller daemons before their files are removed.
+# Stop the power-key, controller and gesture daemons before their files are
+# removed. The gesture watcher runs as `python3 <path>`, so the command-line
+# patterns are what match it.
 if command -v pkill >/dev/null 2>&1; then
-    for daemon in axyl-powerd axyl-deck-input; do
+    for daemon in axyl-powerd axyl-deck-input axyl-deck-gesture-watch; do
         pkill -u "$TARGET_USER" -f "$TARGET_HOME/.local/bin/$daemon" >/dev/null 2>&1 || true
         pkill -u "$TARGET_USER" -f "/usr/local/bin/$daemon" >/dev/null 2>&1 || true
     done
@@ -63,7 +65,7 @@ as_root rm -f /etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf
 as_root rmdir /etc/systemd/user/steamos-manager.service.d 2>/dev/null || true
 
 # Older versions linked the commands into /usr/local/bin; clean those up too.
-for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi; do
+for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi axyl-deck-gesture axyl-deck-gesture-watch axyl-deck-gesture-plugins; do
     link="/usr/local/bin/$name"
     if [[ -L "$link" ]]; then
         target="$(readlink "$link")"
@@ -104,6 +106,7 @@ if [[ $PURGE -eq 1 ]]; then
            "$TARGET_HOME/.config/fastfetch" \
            "$TARGET_HOME/.config/kitty"
     rm -rf "$TARGET_HOME/.local/share/squeekboard/keyboards"
+    rm -rf "$TARGET_HOME/.local/share/axyl-deck/plugins"
     rm -f "$TARGET_HOME"/.local/bin/axyl-switch \
           "$TARGET_HOME"/.local/bin/axyl-deck \
           "$TARGET_HOME"/.local/bin/axyl-osk \
@@ -111,6 +114,10 @@ if [[ $PURGE -eq 1 ]]; then
           "$TARGET_HOME"/.local/bin/axyl-deck-input \
           "$TARGET_HOME"/.local/bin/axyl-deck-launch \
           "$TARGET_HOME"/.local/bin/axyl-wifi \
+          "$TARGET_HOME"/.local/bin/axyl-deck-gesture \
+          "$TARGET_HOME"/.local/bin/axyl-deck-gesture-watch \
+          "$TARGET_HOME"/.local/bin/axyl-deck-gesture-plugins \
+          "$TARGET_HOME"/.local/bin/hymission-search-input \
           "$TARGET_HOME"/.local/bin/axyl-hyprland-session \
           "$TARGET_HOME"/.local/bin/screenshot \
           "$TARGET_HOME"/.local/bin/start-audio.sh \
@@ -121,6 +128,9 @@ if [[ $PURGE -eq 1 ]]; then
           "$STATE"/power.log "$STATE"/power.log.1 "$STATE"/power.lock \
           "$STATE"/input.log "$STATE"/input.log.1 "$STATE"/input.lock \
           "$STATE"/launcher.log "$STATE"/launcher.lock \
+          "$STATE"/gestures.log "$STATE"/gestures "$STATE"/gesture-sensitivity \
+          "$STATE"/drag "$STATE"/fullscreen "$STATE"/gesture-watch.lock \
+          "$STATE"/gesture-build.log \
           "$STATE"/repair.log "$STATE"/packages-before.txt
 fi
 

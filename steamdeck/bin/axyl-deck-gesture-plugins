@@ -1,0 +1,377 @@
+#!/usr/bin/env bash
+# Build the touch gesture plugins (hyprgrass + hymission) against the Hyprland
+# that is installed on this Deck.
+#
+# The two plugins are ABI-locked to the running Hyprland, and SteamOS ships no
+# plugin headers, so the headers have to be generated from the matching
+# Hyprland source. hyprpm does that part; this script then builds the plugins
+# itself because `hyprpm add` insists on a running compositor and the install
+# runs in Game Mode.
+#
+#   axyl-deck-gesture-plugins build [--force] [--no-packages]
+#   axyl-deck-gesture-plugins ensure          build only if the ABI changed
+#   axyl-deck-gesture-plugins status          print the build state
+#
+# Needs root for the packages and for the hyprpm header cache.
+set -euo pipefail
+
+HYPRGRASS_REPO="${AXYL_HYPRGRASS_REPO:-https://github.com/horriblename/hyprgrass}"
+HYMISSION_REPO="${AXYL_HYMISSION_REPO:-https://github.com/gfhdhytghd/hymission}"
+
+TARGET_USER="${AXYL_TARGET_USER:-${SUDO_USER:-$(id -un)}}"
+TARGET_HOME="${AXYL_TARGET_HOME:-$(getent passwd "$TARGET_USER" | cut -d: -f6)}"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+PLUGIN_DIR="$TARGET_HOME/.local/share/axyl-deck/plugins"
+STATE="$TARGET_HOME/.local/state/axyl-deck"
+LOG="$STATE/gesture-build.log"
+WORK="/var/cache/axyl-deck/gestures"
+HEADERS="/var/cache/hyprpm/$(id -nu)/headersRoot"
+STAMP="$PLUGIN_DIR/abi"
+FAILED_STAMP="$PLUGIN_DIR/abi-failed"
+
+PACKAGES=(
+    make cmake meson ninja cpio pkgconf git gcc g++
+    hyprwayland-scanner
+    gtk4 gtk4-layer-shell libadwaita
+)
+
+ROOT_DISABLED=0
+
+mkdir -p "$STATE" 2>/dev/null || true
+: >"$LOG" 2>/dev/null || true
+
+log() { printf '%s\n' "$*" | tee -a "$LOG"; }
+warn() { printf 'warning: %s\n' "$*" | tee -a "$LOG" >&2; }
+die() { printf 'error: %s\n' "$*" | tee -a "$LOG" >&2; exit 1; }
+
+usage() {
+    sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+own_plugin_dir() {
+    mkdir -p "$PLUGIN_DIR"
+    chown "$TARGET_USER:$TARGET_GROUP" "$PLUGIN_DIR" 2>/dev/null || true
+    chown "$TARGET_USER:$TARGET_GROUP" "$STATE" "$LOG" 2>/dev/null || true
+}
+
+hyprland_json() {
+    command -v Hyprland >/dev/null 2>&1 || return 0
+    Hyprland --version-json 2>/dev/null || true
+}
+
+json_field() {
+    sed -n 's/.*"'"$1"'": *"\([^"]*\)".*/\1/p' | head -1
+}
+
+current_abi() { hyprland_json | json_field abiHash; }
+current_commit() { hyprland_json | json_field commit; }
+
+stamp_abi() {
+    [[ -f "$STAMP" ]] || return 1
+    head -1 "$STAMP"
+}
+
+failed_abi() {
+    [[ -f "$FAILED_STAMP" ]] || return 1
+    head -1 "$FAILED_STAMP"
+}
+
+# hymission is optional: without it the overview falls back to the Rofi window
+# list, so only hyprgrass decides whether the plugins are ready.
+up_to_date() {
+    local abi="$1"
+    [[ -n "$abi" && -f "$PLUGIN_DIR/hyprgrass.so" ]] || return 1
+    [[ "$(stamp_abi 2>/dev/null || true)" == "$abi" ]]
+}
+
+install_packages() {
+    local missing=() available=() pkg
+    for pkg in "${PACKAGES[@]}"; do
+        pacman -Q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+    done
+    ((${#missing[@]})) || return 0
+
+    log "Installing build dependencies: ${missing[*]}"
+    for pkg in "${missing[@]}"; do
+        if pacman -Si "$pkg" >/dev/null 2>&1; then
+            available+=("$pkg")
+        else
+            warn "$pkg is not in the SteamOS repositories"
+        fi
+    done
+    ((${#available[@]})) || return 0
+    if ! pacman -S --needed --noconfirm "${available[@]}" >>"$LOG" 2>&1; then
+        warn "could not install ${available[*]} (is the read-only root still enabled?)"
+    fi
+}
+
+hyprpm_headers() {
+    local commit
+    commit="$(current_commit)"
+    if headers_match "$commit"; then
+        log "Reusing the Hyprland headers in $HEADERS"
+        return 0
+    fi
+    command -v hyprpm >/dev/null 2>&1 \
+        || { warn "hyprpm is not installed (it ships with the hyprland package)"; return 1; }
+
+    log "Generating Hyprland headers with hyprpm (this takes several minutes)"
+    local runtime rc=0
+    runtime="$(mktemp -d /run/axyl-gestures.XXXXXX)"
+    chmod 700 "$runtime"
+    XDG_RUNTIME_DIR="$runtime" HOME="${HOME:-/root}" \
+        hyprpm update >>"$LOG" 2>&1 || rc=$?
+    rm -rf "$runtime"
+    if ((rc != 0)); then
+        tail -20 "$LOG" >&2
+        warn "hyprpm could not build the Hyprland headers"
+        return 1
+    fi
+    [[ -f "$HEADERS/share/pkgconfig/hyprland.pc" ]] \
+        || { warn "hyprpm finished but $HEADERS/share/pkgconfig/hyprland.pc is missing"; return 1; }
+    if ! headers_match "$commit"; then
+        warn "hyprpm built headers for a different Hyprland commit"
+        return 1
+    fi
+}
+
+# hyprpm caches headers across runs, so a SteamOS update would otherwise leave
+# us compiling against the previous ABI. version.h carries the commit the
+# headers were generated from.
+headers_match() {
+    local commit="$1" file="$HEADERS/include/hyprland/src/version.h" built
+    [[ -n "$commit" && -f "$file" ]] || return 1
+    built="$(sed -n 's/^#define GIT_COMMIT_HASH "\(.*\)"/\1/p' "$file" | head -1)"
+    [[ -n "$built" && ( "$built" == "$commit" || "$commit" == "$built"* ) ]]
+}
+
+# Meson and CMake both ask for the `lua` pkg-config name. Hyprland 0.55+ links
+# Lua 5.5, which Arch installs as `lua5.5.pc`, so alias it when `lua` is older
+# or absent instead of mixing Lua ABIs into a plugin.
+lua_pkgconfig() {
+    pkg-config --exists 'lua >= 5.5' 2>/dev/null && return 0
+    pkg-config --exists lua5.5 2>/dev/null || return 0
+    mkdir -p "$WORK/pkgconfig"
+    {
+        printf 'Name: lua\nDescription: Lua 5.5 alias for the Hyprland plugins\n'
+        printf 'Version: %s\n' "$(pkg-config --modversion lua5.5)"
+        printf 'Libs: %s\n' "$(pkg-config --libs lua5.5)"
+        printf 'Cflags: %s\n' "$(pkg-config --cflags lua5.5)"
+    } >"$WORK/pkgconfig/lua.pc"
+    export PKG_CONFIG_PATH="$WORK/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+}
+
+# A standalone `build` may run with the SteamOS read-only root still on.
+ensure_writable_root() {
+    command -v steamos-readonly >/dev/null 2>&1 || return 0
+    steamos-readonly status >/dev/null 2>&1 || return 0
+    log "Temporarily disabling the SteamOS read-only root"
+    if steamos-readonly disable; then
+        ROOT_DISABLED=1
+    else
+        warn "could not disable the read-only root; the package step may fail"
+    fi
+}
+
+restore_readonly() {
+    ((ROOT_DISABLED)) || return 0
+    steamos-readonly enable || warn "run 'sudo steamos-readonly enable' to restore the root"
+}
+trap restore_readonly EXIT
+
+clone_repo() {
+    local repo="$1" dir="$2"
+    if [[ -d "$dir/.git" ]]; then
+        log "Updating $(basename "$dir")"
+        git -C "$dir" fetch --quiet --tags origin || true
+    else
+        log "Cloning $repo"
+        mkdir -p "$(dirname "$dir")"
+        git clone --quiet --recurse-submodules "$repo" "$dir" >>"$LOG" 2>&1 \
+            || die "could not clone $repo"
+    fi
+}
+
+checkout_default() {
+    local dir="$1" branch
+    branch="$(git -C "$dir" rev-parse --abbrev-ref origin/HEAD 2>/dev/null || true)"
+    [[ -n "$branch" ]] || branch="origin/main"
+    git -C "$dir" checkout --quiet --detach "$branch" >>"$LOG" 2>&1 || true
+}
+
+hyprgrass_pin() {
+    local file="$1" commit="$2"
+    [[ -f "$file" ]] || return 0
+    python3 - "$file" "$commit" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+commit = sys.argv[2].strip()
+if not commit:
+    raise SystemExit(0)
+for hl, grass in re.findall(r'\[\s*"([0-9a-f]{7,40})"\s*,\s*"([0-9a-f]{7,40})"\s*\]', text):
+    if hl.startswith(commit) or commit.startswith(hl):
+        print(grass)
+        break
+PY
+}
+
+build_hyprgrass() {
+    local dir="$WORK/hyprgrass" commit
+    clone_repo "$HYPRGRASS_REPO" "$dir"
+    commit="$(hyprgrass_pin "$dir/hyprpm.toml" "$(current_commit)")"
+    if [[ -n "$commit" ]]; then
+        log "hyprgrass: using the pinned revision $commit"
+        git -C "$dir" checkout --quiet "$commit" >>"$LOG" 2>&1 || true
+    else
+        log "hyprgrass: no pin for this Hyprland, using the default branch"
+        checkout_default "$dir"
+    fi
+    git -C "$dir" submodule update --init --recursive >>"$LOG" 2>&1 || true
+
+    rm -rf "$dir/build"
+    meson setup "$dir/build" "$dir" >>"$LOG" 2>&1 \
+        || { tail -20 "$LOG" >&2; return 1; }
+    ninja -C "$dir/build" >>"$LOG" 2>&1 \
+        || { tail -20 "$LOG" >&2; return 1; }
+    [[ -f "$dir/build/src/libhyprgrass.so" ]] || return 1
+    install -Dm644 "$dir/build/src/libhyprgrass.so" "$PLUGIN_DIR/hyprgrass.so"
+    log "hyprgrass: installed $PLUGIN_DIR/hyprgrass.so"
+}
+
+build_hymission() {
+    local dir="$WORK/hymission"
+    if ! pkg-config --exists gtk4 libadwaita-1 gtk4-layer-shell-0; then
+        warn "hymission needs gtk4, libadwaita and gtk4-layer-shell; skipping it"
+        return 1
+    fi
+    clone_repo "$HYMISSION_REPO" "$dir"
+    rm -rf "$dir/build-cmake"
+    cmake -S "$dir" -B "$dir/build-cmake" -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_TESTING=OFF >>"$LOG" 2>&1 \
+        || { tail -20 "$LOG" >&2; return 1; }
+    cmake --build "$dir/build-cmake" --target hymission -j "$(nproc)" >>"$LOG" 2>&1 \
+        || { tail -20 "$LOG" >&2; return 1; }
+    [[ -f "$dir/build-cmake/libhymission.so" ]] || return 1
+    install -Dm644 "$dir/build-cmake/libhymission.so" "$PLUGIN_DIR/hymission.so"
+    log "hymission: installed $PLUGIN_DIR/hymission.so"
+
+    # The search bar is optional; the overview works without it.
+    if cmake --build "$dir/build-cmake" --target hymission-search-input \
+            -j "$(nproc)" >>"$LOG" 2>&1; then
+        install -Dm755 -o "$TARGET_USER" -g "$TARGET_GROUP" \
+            "$dir/build-cmake/hymission-search-input" \
+            "$TARGET_HOME/.local/bin/hymission-search-input"
+        log "hymission: installed the search bar"
+    else
+        log "hymission: the search bar is not available (GTK4 layer shell missing)"
+    fi
+}
+
+write_stamp() {
+    printf '%s\n%s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$STAMP"
+    rm -f "$FAILED_STAMP"
+    chown -R "$TARGET_USER:$TARGET_GROUP" "$PLUGIN_DIR" 2>/dev/null || true
+}
+
+write_failure() {
+    printf '%s\n%s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$FAILED_STAMP" || true
+    chown -R "$TARGET_USER:$TARGET_GROUP" "$PLUGIN_DIR" 2>/dev/null || true
+}
+
+do_build() {
+    local force="$1" packages="$2" abi
+
+    [[ $EUID -eq 0 ]] || die "run as root: sudo axyl-deck-gesture-plugins build"
+    [[ -n "$TARGET_HOME" && -d "$TARGET_HOME" ]] || die "no home directory for $TARGET_USER"
+
+    abi="$(current_abi)"
+    [[ -n "$abi" ]] || die "could not read the Hyprland version (Hyprland --version-json)"
+
+    if [[ $force -eq 0 ]] && up_to_date "$abi"; then
+        log "Gesture plugins already match Hyprland $abi"
+        own_plugin_dir
+        return 0
+    fi
+
+    own_plugin_dir
+    mkdir -p "$WORK"
+
+    log "Building gestures for Hyprland ABI $abi ($(current_commit))"
+    ((packages == 0)) || {
+        ensure_writable_root
+        install_packages
+    }
+    hyprpm_headers || { write_failure "$abi"; die "the Hyprland headers could not be prepared; see $LOG"; }
+    export PKG_CONFIG_PATH="$HEADERS/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    lua_pkgconfig
+
+    if build_hyprgrass; then
+        log "hyprgrass built"
+    else
+        log "error: hyprgrass failed to build"
+        write_failure "$abi"
+        die "the gesture plugins could not be built; see $LOG"
+    fi
+
+    if build_hymission; then
+        log "hymission built"
+    else
+        warn "hymission failed to build; the overview falls back to the Rofi window list"
+        rm -f "$PLUGIN_DIR/hymission.so"
+    fi
+
+    write_stamp "$abi"
+    log "Gesture plugins ready; restart the Hyprland session to load them"
+}
+
+do_status() {
+    local abi
+    abi="$(current_abi)"
+    echo "hyprland abi: ${abi:-unknown}"
+    echo "built:        $(stamp_abi 2>/dev/null || echo never)"
+    echo "failed:       $(failed_abi 2>/dev/null || echo no)"
+    echo "hyprgrass:    $([[ -f "$PLUGIN_DIR/hyprgrass.so" ]] && echo yes || echo no)"
+    echo "hymission:    $([[ -f "$PLUGIN_DIR/hymission.so" ]] && echo yes || echo no)"
+    echo "plugins dir:  $PLUGIN_DIR"
+    echo "build log:    $LOG"
+    if [[ -n "$abi" ]] && up_to_date "$abi"; then
+        echo "state:        up to date"
+    else
+        echo "state:        rebuild needed"
+    fi
+}
+
+main() {
+    local command="${1:-}"
+    shift || true
+    case "$command" in
+        build)
+            local force=0 packages=1
+            for arg in "$@"; do
+                case "$arg" in
+                    --force) force=1 ;;
+                    --no-packages) packages=0 ;;
+                    *) die "unknown option: $arg" ;;
+                esac
+            done
+            do_build "$force" "$packages"
+            ;;
+        ensure)
+            local packages=1
+            for arg in "$@"; do
+                case "$arg" in
+                    --no-packages) packages=0 ;;
+                    *) die "unknown option: $arg" ;;
+                esac
+            done
+            do_build 0 "$packages"
+            ;;
+        status) do_status ;;
+        -h|--help|"") usage ;;
+        *) echo "unknown command: $command" >&2; usage >&2; exit 2 ;;
+    esac
+}
+
+main "$@"
