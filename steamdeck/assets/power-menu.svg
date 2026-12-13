@@ -41,15 +41,15 @@
   <g font-size="16">
     <rect x="386" y="196" width="538" height="52" rx="8" fill="#fab283"/>
     <text x="410" y="228" fill="#0a0a0a" font-weight="700">Sleep</text>
-    <text x="900" y="228" fill="#0a0a0a" font-size="12" text-anchor="end">loginctl suspend</text>
+    <text x="900" y="228" fill="#0a0a0a" font-size="12" text-anchor="end">systemctl suspend</text>
 
     <rect x="386" y="258" width="538" height="52" rx="8" fill="#141414"/>
     <text x="410" y="290" fill="#eeeeee">Restart</text>
-    <text x="900" y="290" fill="#808080" font-size="12" text-anchor="end">loginctl reboot</text>
+    <text x="900" y="290" fill="#808080" font-size="12" text-anchor="end">systemctl reboot</text>
 
     <rect x="386" y="320" width="538" height="52" rx="8" fill="#141414"/>
     <text x="410" y="352" fill="#eeeeee">Power Off</text>
-    <text x="900" y="352" fill="#808080" font-size="12" text-anchor="end">loginctl poweroff</text>
+    <text x="900" y="352" fill="#808080" font-size="12" text-anchor="end">systemctl poweroff</text>
 
     <rect x="386" y="382" width="538" height="52" rx="8" fill="#141414"/>
     <text x="410" y="414" fill="#eeeeee">Return to Game Mode</text>

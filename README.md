@@ -469,9 +469,10 @@ All bindings use **Super**.
 | `Super + R` | Enter resize mode |
 | `Print` | Region screenshot |
 
-`Super + Shift + Q` uses `hyprlock`, `loginctl` power actions, and the Rofi power
-menu installed in `~/.config/rofi/powermenu.sh`. `loginctl` works with both
-systemd and elogind, so the same menu runs on Arch and Artix.
+`Super + Shift + Q` uses `hyprlock`, `systemctl` power actions, and the Rofi
+power menu installed in `~/.config/rofi/powermenu.sh`. The menu falls back to
+`loginctl` when `systemctl` is absent; the power verbs are an elogind feature,
+so the fallback is what Artix uses.
 
 ---
 

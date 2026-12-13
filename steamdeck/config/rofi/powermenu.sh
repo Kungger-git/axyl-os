@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Deck power menu. Opened by a short power-button press (axyl-powerd) and by
-# SUPER + SHIFT + Q. Sleep, Restart and Power Off use loginctl, which works on
-# SteamOS systemd; Return to Game Mode uses axyl-switch.
+# SUPER + SHIFT + Q. Sleep, Restart and Power Off go through systemctl; the
+# power verbs only exist in elogind's loginctl, so loginctl is just a fallback
+# for non-systemd systems. Return to Game Mode uses axyl-switch.
 set -euo pipefail
 
 STATE="$HOME/.local/state/axyl-deck"
@@ -9,6 +10,17 @@ mkdir -p "$STATE"
 
 log() {
     printf '%s powermenu: %s\n' "$(date -Is)" "$*" >>"$STATE/power.log" 2>/dev/null || true
+}
+
+power() {
+    local label="$1" verb="$2"
+    log "$label"
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl "$verb" 2>>"$STATE/power.log" && return 0
+    fi
+    loginctl "$verb" 2>>"$STATE/power.log" && return 0
+    log "$label failed"
+    return 1
 }
 
 # A wake press can arrive before the panel has been turned back on. Hyprland
@@ -34,9 +46,9 @@ chosen="$(menu | rofi -dmenu -no-custom -p "  Power" \
 [[ -n "$chosen" ]] || exit 0
 
 case "$chosen" in
-    *Sleep)   log "sleep";      loginctl suspend ;;
-    *Restart) log "restart";    loginctl reboot ;;
-    *Power\ Off) log "power off"; loginctl poweroff ;;
+    *Sleep)   power sleep suspend ;;
+    *Restart) power restart reboot ;;
+    *Power\ Off) power "power off" poweroff ;;
     *Game\ Mode) log "game mode"; axyl-switch game --yes ;;
     *Logout)  log "logout";     hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || hyprctl dispatch exit ;;
     *Cancel)  log "cancel" ;;

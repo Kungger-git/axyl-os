@@ -128,9 +128,9 @@ and the themed menu appears:
 
 | Entry | What it does |
 |---|---|
-| **Sleep** | Suspends the Deck (`loginctl suspend`). The power button wakes it. |
-| **Restart** | Reboots (`loginctl reboot`). |
-| **Power Off** | Shuts down (`loginctl poweroff`). |
+| **Sleep** | Suspends the Deck (`systemctl suspend`). The power button wakes it. |
+| **Restart** | Reboots (`systemctl reboot`). |
+| **Power Off** | Shuts down (`systemctl poweroff`). |
 | **Return to Game Mode** | Runs `axyl-switch game --yes`. |
 | **Logout** | Ends the Hyprland session and returns to the greeter. |
 | **Cancel** | Closes the menu without doing anything. |

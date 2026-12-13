@@ -333,6 +333,7 @@ Pitfalls:
 | On-screen keyboard blank | squeekboard has no layout data | Ensure `~/.local/share/squeekboard/keyboards/us.yaml` exists |
 | OSK does not appear over Rofi | squeekboard waits for text-input-v3 | Use `axyl-osk toggle` (D-Bus), not auto-show |
 | Power button still suspends or does nothing | `axyl-powerd` is not running, or the device was not found | `axyl-powerd --check`; read `power.log`; `install.sh --repair` |
+| Restart / Power Off / Sleep close the menu and do nothing | systemd's `loginctl` has no power verbs (only elogind's does), so `loginctl reboot` fails silently | The menu calls `systemctl` (with `loginctl` as the elogind fallback); failures land in `power.log`; re-run `install.sh --repair` |
 | Power menu reopens on wake | the wake press was not recognised as a resume | Keep the `CLOCK_BOOTTIME` check in `axyl-powerd`; reinstall/repair |
 | Grabbing the power key breaks volume/media | the key shares the internal i8042 keyboard | Never `EVIOCGRAB` it; listen only |
 | Deck buttons, sticks or trackpads do nothing in the desktop | Steam Input injects through XTest, which never reaches native Wayland clients | Keep `axyl-deck-input` running (`--check`, `input.log`); it injects uinput events |
@@ -609,7 +610,7 @@ Helpers that are **not** auto-started (run them manually or from a bind): `bt-de
 
 ### Rofi scripts
 
-- `rofi/powermenu.sh` — Lock (`hyprlock`), Logout (`hyprctl dispatch 'hl.dsp.exit()'`), Reboot/Shutdown/Suspend via `loginctl`. Works on systemd and elogind.
+- `rofi/powermenu.sh` — Lock (`hyprlock`), Logout (`hyprctl dispatch 'hl.dsp.exit()'`), Reboot/Shutdown/Suspend via `systemctl`, falling back to `loginctl` when `systemctl` is absent. The Deck menu (`steamdeck/config/rofi/powermenu.sh`) uses the same helper and appends failures to `power.log`.
 - `rofi/services.sh` — toggles Bluetooth, Early OOM, Wi-Fi adapters, and installed services (Docker/SSH/Apache/Proton VPN); plus NetworkManager wait-online (systemd) and the Hyprland effects switch. Detects systemd vs runit at runtime (`/run/systemd/system`), uses `systemctl` or `sv` + `runsvdir` symlinks; root actions via passwordless sudo, else `pkexec`. `--list` prints the menu without opening rofi.
 - `rofi/keybinds.sh` — reads `hyprctl binds` (JSON, falling back to the plain listing when `hyprctl binds -j` emits malformed JSON for Lua binds) and renders the cheat sheet. `--list` prints text.
 - `rofi/wifi.sh` — scans and joins Wi-Fi networks through `nmcli`, with a rofi password prompt and a disconnect/rescan entry. `--list` prints the visible networks.
@@ -779,7 +780,7 @@ No preset, no drop-in. A failure at pacman hook step 15/25 is expected and harml
 
 Artix has no systemd. Rules:
 
-- `systemctl reboot|poweroff|suspend` → `loginctl ...` (elogind)
+- `systemctl reboot|poweroff|suspend` → `loginctl ...` (elogind). Only call these after `command -v systemctl` fails: systemd's `loginctl` never had the power verbs, so `rofi/powermenu.sh` prefers `systemctl` and keeps `loginctl` for elogind.
 - `systemctl enable|disable` → `ln -sf /etc/runit/sv/<svc> /etc/runit/runsvdir/default/` / `rm -f` + `sv down`
 - `systemctl is-active` → `sv status <svc>`
 
