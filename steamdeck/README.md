@@ -408,6 +408,7 @@ the boot repair rebuilds them after a SteamOS update.
 | Gesture | Action |
 |---|---|
 | One finger, swipe up from the bottom edge | Overview (Mission Control style); `SUPER + Tab` does the same |
+| Tap a window in the overview | Focus it and close the overview; tapping empty space just closes it |
 | One finger, swipe inward from the left / right edge | Previous / next workspace; Hyprland's native touch swipe follows the finger 1:1 |
 | Two fingers, swipe up from the bottom edge | On-screen keyboard |
 | Two fingers, press and hold, then drag | Grab the window under the fingers and move it; drag it to a left/right edge to move it to the next workspace |
@@ -444,10 +445,26 @@ sudo axyl-deck-gesture-plugins build    # also installs the build dependencies
 axyl-deck-gesture-plugins status        # build state without changing anything
 ```
 
-The build generates Hyprland headers with `hyprpm update`, then compiles both
-plugins into `~/.local/share/axyl-deck/plugins/`. Nothing is installed into
-`/usr`; the plugin `.so` files and their ABI stamp survive a SteamOS update so
-the repair can compare and rebuild them.
+The `hyprland` package ships the compiler headers, so the build uses them
+directly when they belong to the running commit; `hyprpm update` is only a
+fallback. SteamOS deletes the developer files of many packages from its base
+image while keeping the package database, so `gtk4`, `glib2` or `libdrm` can be
+"installed" with no `.pc` file or headers; the builder walks the pkg-config
+closure of the two builds and reinstalls the same version of whatever package
+owns a missing module. Nothing is upgraded. `hyprgrass` is taken from the
+release tag for the running Hyprland (`hl-0.56.0` on this SteamOS) when the
+upstream pin table has no entry for the distribution's commit. Both plugins are
+compiled into `~/.local/share/axyl-deck/plugins/`.
+
+The overview is rendered inside the compositor rather than by a client surface,
+so Hyprland hands a finger to the window underneath and upstream hymission has
+no tap handling. The builder applies `steamdeck/gestures/hymission-touch-tap.patch`,
+which claims fingers that do not start in the workspace-swipe edge band and
+focuses the preview under a tap. If the patch stops applying to a newer
+release the build still succeeds and only taps in the overview are lost.
+
+Nothing is installed into `/usr`; the plugin `.so` files and their ABI stamp
+survive a SteamOS update so the repair can compare and rebuild them.
 
 Note that the three-finger gestures are claimed before the application sees
 them — that is why window drag uses **two** fingers instead of a long press on

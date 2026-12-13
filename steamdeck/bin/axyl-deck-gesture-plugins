@@ -25,15 +25,19 @@ PLUGIN_DIR="$TARGET_HOME/.local/share/axyl-deck/plugins"
 STATE="$TARGET_HOME/.local/state/axyl-deck"
 LOG="$STATE/gesture-build.log"
 WORK="/var/cache/axyl-deck/gestures"
-HEADERS="/var/cache/hyprpm/$(id -nu)/headersRoot"
+HEADERS="/var/cache/hyprpm/$TARGET_USER/headersRoot"
 STAMP="$PLUGIN_DIR/abi"
 FAILED_STAMP="$PLUGIN_DIR/abi-failed"
 
 PACKAGES=(
-    make cmake meson ninja cpio pkgconf git gcc g++
+    make cmake meson ninja cpio pkgconf git gcc glm glslang
     hyprwayland-scanner
     gtk4 gtk4-layer-shell libadwaita
 )
+
+# The two builds ask for these through pkg-config, and their .pc files pull in
+# the rest of the closure (cairo, wayland, GTK's own dependencies).
+PC_ROOTS=(hyprland lua gtk4 libadwaita-1 gtk4-layer-shell-0)
 
 ROOT_DISABLED=0
 
@@ -56,7 +60,12 @@ own_plugin_dir() {
 
 hyprland_json() {
     command -v Hyprland >/dev/null 2>&1 || return 0
-    Hyprland --version-json 2>/dev/null || true
+    # Hyprland aborts from a static initializer before main() when
+    # XDG_RUNTIME_DIR is unset, and sudo drops it, so always hand it one.
+    local runtime
+    runtime="$(mktemp -d "${TMPDIR:-/tmp}/axyl-hypr-version.XXXXXX")" || return 0
+    XDG_RUNTIME_DIR="$runtime" Hyprland --version-json 2>/dev/null || true
+    rm -rf "$runtime"
 }
 
 json_field() {
@@ -65,6 +74,7 @@ json_field() {
 
 current_abi() { hyprland_json | json_field abiHash; }
 current_commit() { hyprland_json | json_field commit; }
+current_version() { hyprland_json | json_field version; }
 
 stamp_abi() {
     [[ -f "$STAMP" ]] || return 1
@@ -116,10 +126,16 @@ hyprpm_headers() {
         || { warn "hyprpm is not installed (it ships with the hyprland package)"; return 1; }
 
     log "Generating Hyprland headers with hyprpm (this takes several minutes)"
-    local runtime rc=0
+    local runtime cache rc=0
     runtime="$(mktemp -d /run/axyl-gestures.XXXXXX)"
     chmod 700 "$runtime"
-    XDG_RUNTIME_DIR="$runtime" HOME="${HOME:-/root}" \
+    # hyprpm refuses to run as root, and it keeps its headers under the name of
+    # the user that ran it, so run it as the target user and hand it a cache
+    # directory that user owns.
+    cache="${HEADERS%/headersRoot}"
+    mkdir -p "$cache"
+    chown "$TARGET_USER:$TARGET_GROUP" "$cache" "$runtime" 2>/dev/null || true
+    runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" XDG_RUNTIME_DIR="$runtime" \
         hyprpm update >>"$LOG" 2>&1 || rc=$?
     rm -rf "$runtime"
     if ((rc != 0)); then
@@ -135,13 +151,88 @@ hyprpm_headers() {
     fi
 }
 
+# The hyprland package already ships its headers in /usr/include. Build against
+# those when they belong to the running commit: hyprpm then has nothing to do.
+system_headers_match() {
+    local commit="$1" prefix file built
+    [[ -n "$commit" ]] || return 1
+    prefix="$(pkg-config --variable=prefix hyprland 2>/dev/null)" || return 1
+    [[ -n "$prefix" ]] || return 1
+    file="$prefix/hyprland/src/version.h"
+    [[ -f "$file" ]] || return 1
+    built="$(sed -n 's/^#define GIT_COMMIT_HASH[[:space:]]*"\(.*\)"/\1/p' "$file" | head -1)"
+    [[ -n "$built" && ( "$built" == "$commit" || "$commit" == "$built"* ) ]]
+}
+
+# SteamOS strips the developer files out of its base image and leaves the
+# package database untouched, so a package can be "installed" with no headers
+# or .pc file. Reinstalling the same version puts them back without upgrading
+# anything; every module unresolvable in the pkg-config closure is traced to
+# its owning package and restored.
+declare -A PC_SEEN=()
+PC_MISSING=()
+
+pc_walk() {
+    local module="$1" path requires line
+    [[ -z "${PC_SEEN[$module]:-}" ]] || return 0
+    PC_SEEN[$module]=1
+    path="$(pkg-config --path "$module" 2>/dev/null)"
+    if [[ -z "$path" ]]; then
+        PC_MISSING+=("$module")
+        return 0
+    fi
+    requires="$(pkg-config --print-requires "$module" 2>/dev/null; pkg-config --print-requires-private "$module" 2>/dev/null)"
+    while IFS= read -r line; do
+        line="${line%%[<>=]*}"
+        line="${line// /}"
+        [[ -n "$line" ]] && pc_walk "$line"
+    done <<<"$requires"
+}
+
+pc_owner() {
+    local module="$1" dir owner
+    for dir in /usr/lib/pkgconfig /usr/share/pkgconfig /usr/lib64/pkgconfig; do
+        owner="$(pacman -Qoq "$dir/$module.pc" 2>/dev/null)"
+        [[ -n "$owner" ]] && { printf '%s\n' "$owner"; return 0; }
+    done
+    return 1
+}
+
+restore_dev_files() {
+    local round module owner
+    local -a packages unknown
+    for round in 1 2 3 4 5; do
+        PC_SEEN=()
+        PC_MISSING=()
+        for module in "${PC_ROOTS[@]}"; do pc_walk "$module"; done
+        ((${#PC_MISSING[@]})) || return 0
+        packages=()
+        unknown=()
+        for module in "${PC_MISSING[@]}"; do
+            if owner="$(pc_owner "$module")"; then
+                packages+=("$owner")
+            else
+                unknown+=("$module")
+            fi
+        done
+        mapfile -t packages < <(printf '%s\n' "${packages[@]}" | sort -u)
+        ((${#unknown[@]})) && warn "no package owns these pkg-config modules: ${unknown[*]}"
+        ((${#packages[@]})) || return 1
+        log "Restoring the developer files of ${packages[*]}"
+        pacman -S --noconfirm "${packages[@]}" >>"$LOG" 2>&1 \
+            || { warn "could not reinstall ${packages[*]}"; return 1; }
+    done
+    warn "still missing after reinstalling: ${PC_MISSING[*]}"
+    return 1
+}
+
 # hyprpm caches headers across runs, so a SteamOS update would otherwise leave
 # us compiling against the previous ABI. version.h carries the commit the
 # headers were generated from.
 headers_match() {
     local commit="$1" file="$HEADERS/include/hyprland/src/version.h" built
     [[ -n "$commit" && -f "$file" ]] || return 1
-    built="$(sed -n 's/^#define GIT_COMMIT_HASH "\(.*\)"/\1/p' "$file" | head -1)"
+    built="$(sed -n 's/^#define GIT_COMMIT_HASH[[:space:]]*"\(.*\)"/\1/p' "$file" | head -1)"
     [[ -n "$built" && ( "$built" == "$commit" || "$commit" == "$built"* ) ]]
 }
 
@@ -192,6 +283,22 @@ clone_repo() {
     fi
 }
 
+# Patches live next to the source in the repository (`steamdeck/gestures/`) and
+# travel with the staged repair copy, so a rebuild after a SteamOS update can
+# find them without the checkout.
+gesture_asset() {
+    local name="$1" dir
+    for dir in "${AXYL_GESTURE_ASSETS:-}" \
+               "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/gestures" \
+               "$TARGET_HOME/.local/state/axyl-deck/tree/steamdeck/gestures" \
+               "$WORK/assets"; do
+        [[ -n "$dir" && -f "$dir/$name" ]] || continue
+        printf '%s\n' "$dir/$name"
+        return 0
+    done
+    return 1
+}
+
 checkout_default() {
     local dir="$1" branch
     branch="$(git -C "$dir" rev-parse --abbrev-ref origin/HEAD 2>/dev/null || true)"
@@ -217,16 +324,32 @@ for hl, grass in re.findall(r'\[\s*"([0-9a-f]{7,40})"\s*,\s*"([0-9a-f]{7,40})"\s
 PY
 }
 
+# The pin table only lists upstream commits, so a distribution build (SteamOS's
+# v0.56.0 is its own commit) never matches. hyprgrass tags every release after
+# the Hyprland version it targets, which is the same information.
+hyprgrass_tag() {
+    local dir="$1" version="$2"
+    [[ -n "$version" ]] || return 1
+    git -C "$dir" rev-parse --quiet --verify "refs/tags/hl-$version" >/dev/null 2>&1 || return 1
+    printf 'hl-%s\n' "$version"
+}
+
 build_hyprgrass() {
-    local dir="$WORK/hyprgrass" commit
+    local dir="$WORK/hyprgrass" commit tag
     clone_repo "$HYPRGRASS_REPO" "$dir"
     commit="$(hyprgrass_pin "$dir/hyprpm.toml" "$(current_commit)")"
     if [[ -n "$commit" ]]; then
         log "hyprgrass: using the pinned revision $commit"
         git -C "$dir" checkout --quiet "$commit" >>"$LOG" 2>&1 || true
     else
-        log "hyprgrass: no pin for this Hyprland, using the default branch"
-        checkout_default "$dir"
+        tag="$(hyprgrass_tag "$dir" "$(current_version)")"
+        if [[ -n "$tag" ]]; then
+            log "hyprgrass: using the release for Hyprland $(current_version) ($tag)"
+            git -C "$dir" checkout --quiet "$tag" >>"$LOG" 2>&1 || true
+        else
+            log "hyprgrass: no release for this Hyprland, using the default branch"
+            checkout_default "$dir"
+        fi
     fi
     git -C "$dir" submodule update --init --recursive >>"$LOG" 2>&1 || true
 
@@ -240,13 +363,47 @@ build_hyprgrass() {
     log "hyprgrass: installed $PLUGIN_DIR/hyprgrass.so"
 }
 
+# hymission tags each release with the Hyprland version it was made for
+# (`v0.5.0-v0.56.0`); its master tracks a newer compositor's API.
+hymission_tag() {
+    local dir="$1" version="$2" tag
+    [[ -n "$version" ]] || return 1
+    tag="$(git -C "$dir" tag --list "*-v$version" --sort=v:refname | tail -1)"
+    [[ -n "$tag" ]] || return 1
+    printf '%s\n' "$tag"
+}
+
 build_hymission() {
-    local dir="$WORK/hymission"
+    local dir="$WORK/hymission" tag patch
     if ! pkg-config --exists gtk4 libadwaita-1 gtk4-layer-shell-0; then
         warn "hymission needs gtk4, libadwaita and gtk4-layer-shell; skipping it"
         return 1
     fi
     clone_repo "$HYMISSION_REPO" "$dir"
+    tag="$(hymission_tag "$dir" "$(current_version)")"
+    if [[ -n "$tag" ]]; then
+        log "hymission: using the release for Hyprland $(current_version) ($tag)"
+        git -C "$dir" checkout --quiet "$tag" >>"$LOG" 2>&1 || true
+    else
+        log "hymission: no release for this Hyprland, using the default branch"
+        checkout_default "$dir"
+    fi
+    git -C "$dir" reset --hard --quiet >>"$LOG" 2>&1 || true
+
+    # A finger is delivered to the client below the overview, not to the
+    # plugin, so the upstream release ignores taps; the patch resolves them.
+    if patch="$(gesture_asset hymission-touch-tap.patch)"; then
+        mkdir -p "$WORK/assets"
+        install -m644 "$patch" "$WORK/assets/hymission-touch-tap.patch"
+        if git -C "$dir" apply --whitespace=nowarn "$WORK/assets/hymission-touch-tap.patch" >>"$LOG" 2>&1; then
+            log "hymission: applied the touch-tap patch"
+        else
+            warn "hymission: hymission-touch-tap.patch does not apply to this source; taps on the overview will be ignored"
+        fi
+    else
+        warn "hymission: hymission-touch-tap.patch is missing; taps on the overview will be ignored"
+    fi
+
     rm -rf "$dir/build-cmake"
     cmake -S "$dir" -B "$dir/build-cmake" -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_TESTING=OFF >>"$LOG" 2>&1 \
@@ -302,9 +459,17 @@ do_build() {
     ((packages == 0)) || {
         ensure_writable_root
         install_packages
+        # The headers have to be there before the system pkg-config can be
+        # probed, and a failure here is not fatal on its own: hyprpm may still
+        # produce a usable header tree.
+        restore_dev_files || warn "could not restore every developer file; the build may fail"
     }
-    hyprpm_headers || { write_failure "$abi"; die "the Hyprland headers could not be prepared; see $LOG"; }
-    export PKG_CONFIG_PATH="$HEADERS/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    if system_headers_match "$(current_commit)"; then
+        log "Using the Hyprland headers installed by the hyprland package"
+    else
+        hyprpm_headers || { write_failure "$abi"; die "the Hyprland headers could not be prepared; see $LOG"; }
+        export PKG_CONFIG_PATH="$HEADERS/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    fi
     lua_pkgconfig
 
     if build_hyprgrass; then

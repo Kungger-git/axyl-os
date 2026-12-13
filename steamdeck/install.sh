@@ -319,8 +319,16 @@ WIFI_MISSING=0
 # failed for this exact ABI is not retried on every boot.
 GESTURE_PLUGINS="$TARGET_HOME/.local/share/axyl-deck/plugins"
 GESTURES_STALE=0
+# This unit runs as root, and Hyprland aborts before main() without
+# XDG_RUNTIME_DIR, so give it a throwaway one.
+hyprland_json() {
+    local runtime
+    runtime="$(mktemp -d "${TMPDIR:-/tmp}/axyl-hypr-version.XXXXXX")" || return 0
+    XDG_RUNTIME_DIR="$runtime" Hyprland --version-json 2>/dev/null || true
+    rm -rf "$runtime"
+}
 if command -v Hyprland >/dev/null 2>&1; then
-    CURRENT_ABI="$(Hyprland --version-json 2>/dev/null \
+    CURRENT_ABI="$(hyprland_json \
         | sed -n 's/.*"abiHash": *"\([^"]*\)".*/\1/p' | head -1)"
     BUILT_ABI="$(head -1 "$GESTURE_PLUGINS/abi" 2>/dev/null || true)"
     FAILED_ABI="$(head -1 "$GESTURE_PLUGINS/abi-failed" 2>/dev/null || true)"

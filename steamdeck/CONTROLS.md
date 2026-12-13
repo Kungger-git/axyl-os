@@ -110,7 +110,8 @@ The switch is one-shot: a crash or power cycle always lands in Game Mode.
 | 13 | Volume / Ports | Hardware volume, dock and headphones |
 | — | L4 / L5 | Toggle floating / toggle fullscreen |
 | — | R4 / R5 | Screenshot region / clipboard history |
-| — | Touchscreen, bottom edge | Swipe up: overview. Two fingers: on-screen keyboard |
+| — | Touchscreen, bottom edge | Swipe up: overview. Two-finger tap: on-screen keyboard |
+| — | Touchscreen, overview | Tap a window to focus it and close the overview |
 | — | Touchscreen, left / right edge | Swipe inward: previous / next workspace |
 | — | Touchscreen, two fingers | Press and hold, then drag a window to an edge to move it |
 | — | Touchscreen, three fingers | Left / right: window switcher. Down: close. Tap: screenshot |

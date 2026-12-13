@@ -1,0 +1,165 @@
+diff --git a/src/overview_controller.cpp b/src/overview_controller.cpp
+index 678dd6e..0bfdc69 100644
+--- a/src/overview_controller.cpp
++++ b/src/overview_controller.cpp
+@@ -3789,7 +3789,7 @@ void OverviewController::unifiedWorkspaceSwipeEndHook(void* gestureThisptr) {
+ }
+ 
+ bool OverviewController::handleTouchDown(const ITouch::SDownEvent& event) {
+-    if (!isVisible() || m_state.phase != Phase::Active || getConfigInt(m_handle, "gestures:workspace_swipe_touch", 0) == 0)
++    if (!isVisible() || m_state.phase != Phase::Active)
+         return false;
+ 
+     PHLMONITOR monitor;
+@@ -3806,8 +3806,26 @@ bool OverviewController::handleTouchDown(const ITouch::SDownEvent& event) {
+     const bool vertical = workspaceSwipeUsesVerticalAxis(workspace);
+     const double primary = vertical ? event.pos.y : event.pos.x;
+     constexpr double TOUCH_EDGE_THRESHOLD = 0.08;
+-    if (primary > TOUCH_EDGE_THRESHOLD && primary < 1.0 - TOUCH_EDGE_THRESHOLD)
+-        return false;
++    const bool touchSwipeEnabled = getConfigInt(m_handle, "gestures:workspace_swipe_touch", 0) != 0;
++    const bool inEdgeBand = primary <= TOUCH_EDGE_THRESHOLD || primary >= 1.0 - TOUCH_EDGE_THRESHOLD;
++
++    // Everything outside the workspace-swipe edge band is a candidate tap on a
++    // preview. The overview is drawn by the plugin instead of a client surface,
++    // so Hyprland would otherwise send the finger to the window underneath.
++    if (!touchSwipeEnabled || !inEdgeBand) {
++        if (m_touchTap.active) {
++            m_touchTap.moved = true;
++        } else {
++            const auto point = monitor->m_position + event.pos * monitor->m_size;
++            m_touchTap.active = true;
++            m_touchTap.touchId = event.touchID;
++            m_touchTap.monitor = monitor;
++            m_touchTap.start = point;
++            m_touchTap.last = point;
++            m_touchTap.moved = false;
++        }
++        return true;
++    }
+ 
+     if (shouldBlockWorkspaceSwitchInOverview())
+         return true;
+@@ -3839,6 +3857,21 @@ bool OverviewController::handleTouchDown(const ITouch::SDownEvent& event) {
+ }
+ 
+ bool OverviewController::handleTouchMotion(const ITouch::SMotionEvent& event) {
++    if (m_touchTap.active) {
++        if (event.touchID != m_touchTap.touchId)
++            return true;
++
++        if (m_touchTap.monitor)
++            m_touchTap.last = m_touchTap.monitor->m_position + event.pos * m_touchTap.monitor->m_size;
++
++        constexpr double TOUCH_TAP_SLOP = 12.0;
++        if (std::abs(m_touchTap.last.x - m_touchTap.start.x) > TOUCH_TAP_SLOP ||
++            std::abs(m_touchTap.last.y - m_touchTap.start.y) > TOUCH_TAP_SLOP)
++            m_touchTap.moved = true;
++
++        return true;
++    }
++
+     if (!m_workspaceSwipeGesture.active || !m_workspaceSwipeGesture.touchActive || event.touchID != m_workspaceSwipeGesture.touchId)
+         return false;
+ 
+@@ -3857,6 +3890,18 @@ bool OverviewController::handleTouchMotion(const ITouch::SMotionEvent& event) {
+ }
+ 
+ bool OverviewController::handleTouchUp(const ITouch::SUpEvent& event, bool cancelled) {
++    if (m_touchTap.active) {
++        if (event.touchID != m_touchTap.touchId)
++            return true;
++
++        const bool activate = !cancelled && !m_touchTap.moved;
++        const auto point = m_touchTap.last;
++        m_touchTap = {};
++        if (activate)
++            activateTouchedPoint(point);
++        return true;
++    }
++
+     if (!m_workspaceSwipeGesture.active || !m_workspaceSwipeGesture.touchActive || event.touchID != m_workspaceSwipeGesture.touchId)
+         return false;
+ 
+@@ -3865,6 +3910,34 @@ bool OverviewController::handleTouchUp(const ITouch::SUpEvent& event, bool cance
+     return true;
+ }
+ 
++void OverviewController::activateTouchedPoint(const Vector2D& point) {
++    if (!isVisible() || m_state.phase != Phase::Active)
++        return;
++
++    auto target = hitTestTarget(point.x, point.y);
++    if (!target && m_state.engine == LayoutEngine::Thumbnail)
++        target = hitTestPreviewTarget(point.x, point.y);
++
++    if (!target) {
++        beginClose();
++        return;
++    }
++
++    if (*target >= m_state.windows.size())
++        return;
++
++    m_state.selectedIndex = target;
++    m_state.focusDuringOverview = m_state.windows[*target].window;
++
++    if (debugLogsEnabled()) {
++        std::ostringstream out;
++        out << "[hymission] touch tap activating index=" << *target << " point=" << point.x << ',' << point.y;
++        debugLog(out.str());
++    }
++
++    activateSelection();
++}
++
+ void OverviewController::scrollMoveGestureBeginHook(void* gestureThisptr, const ITrackpadGesture::STrackpadGestureBegin& e) {
+     if (m_scrollMoveGestureBeginOriginal)
+         m_scrollMoveGestureBeginOriginal(gestureThisptr, e);
+@@ -10324,6 +10397,7 @@ void OverviewController::beginClose(CloseMode mode, std::optional<double> fromVi
+ }
+ 
+ void OverviewController::deactivate() {
++    m_touchTap = {};
+     setDamageTrackingOverride(false);
+     if (m_closeCursorOverride) {
+         if (Pointer::Cursor::mgr())
+diff --git a/src/overview_controller.hpp b/src/overview_controller.hpp
+index 1eaf79b..a0858db 100644
+--- a/src/overview_controller.hpp
++++ b/src/overview_controller.hpp
+@@ -419,6 +419,18 @@ class OverviewController {
+         bool                      touchFromHighEdge = false;
+     };
+ 
++    // A touch that did not start in the workspace-swipe edge band. The plugin
++    // renders the overview inside the compositor, so Hyprland would hand the
++    // finger to the window underneath unless the touch is claimed here.
++    struct TouchTapContext {
++        bool       active = false;
++        int32_t    touchId = 0;
++        PHLMONITOR monitor;
++        Vector2D   start;
++        Vector2D   last;
++        bool       moved = false;
++    };
++
+     struct StripPreviewContext {
+         bool       active = false;
+         PHLMONITOR monitor;
+@@ -719,6 +731,7 @@ class OverviewController {
+     void beginOpen(const PHLMONITOR& monitor, ScopeOverride requestedScope, PHLWINDOW preferredSelectedWindow = {},
+                    const std::vector<WorkspaceOverride>& workspaceOverrides = {});
+     void beginClose(CloseMode mode = CloseMode::Normal, std::optional<double> fromVisualOverride = std::nullopt, bool deferFullscreenMutations = false);
++    void activateTouchedPoint(const Vector2D& point);
+     [[nodiscard]] bool retargetGestureScope(ScopeOverride requestedScope);
+     void deactivate();
+     void scheduleDeactivate();
+@@ -893,6 +906,7 @@ class OverviewController {
+     GestureSession            m_gestureSession;
+     ScrollGestureSession      m_scrollGestureSession;
+     WorkspaceSwipeGestureContext m_workspaceSwipeGesture;
++    TouchTapContext          m_touchTap;
+     WorkspaceTransition      m_workspaceTransition;
+     std::vector<WorkspaceTransitionRenderStateBackup> m_workspaceTransitionRenderStateBackups;
+     std::vector<WorkspaceTransitionRenderStateBackup> m_overviewRenderStateBackups;

@@ -232,13 +232,22 @@ Entry points:
   two-finger drag marker to move a window to the neighbouring workspace at a
   screen edge.
 - `steamdeck/bin/axyl-deck-gesture-plugins` — root-only builder for `hyprgrass`
-  and `hymission`. `hyprpm update` generates headers for the exact running
-  Hyprland commit (`XDG_RUNTIME_DIR` is required and `hyprpm add` cannot be
-  used without a live compositor), then meson/CMake build the plugins into
-  `~/.local/share/axyl-deck/plugins/` with an ABI stamp; `status` and `ensure`
-  skip a rebuild when the stamp matches. `hyprgrass` is required, `hymission`
-  is optional (Rofi fallback), and a Lua 5.5 `lua.pc` alias is generated when
-  only `lua5.5.pc` exists.
+  and `hymission`. The `hyprland` package already ships full headers in
+  `/usr/include`, so those are used when `src/version.h` matches the running
+  commit; otherwise `hyprpm update` generates a matching tree (it must run as
+  the target user with a private `XDG_RUNTIME_DIR`, and `hyprpm add` cannot be
+  used without a live compositor). Before that it walks the pkg-config closure
+  of `hyprland lua gtk4 libadwaita-1 gtk4-layer-shell-0` and reinstalls the
+  owning package of every module that does not resolve: SteamOS deletes the
+  developer files from its base image while leaving the package database
+  intact, so `gtk4`/`glib2`/`libdrm` are "installed" without headers and the
+  same-version reinstall is what puts them back. `hyprgrass` is checked out at
+  the pin for the running commit, or at the `hl-<Hyprland version>` release tag
+  when a distribution build has no pin entry. Meson/CMake then build the
+  plugins into `~/.local/share/axyl-deck/plugins/` with an ABI stamp; `status`
+  and `ensure` skip a rebuild when the stamp matches. `hyprgrass` is required,
+  `hymission` is optional (Rofi fallback), and a Lua 5.5 `lua.pc` alias is
+  generated when only `lua5.5.pc` exists.
 - `steamdeck/bin/axyl-wifi` — patched out-of-tree `rtw88` for RTL8811CU/8821CU
   USB dongles. Builds `lwfinger/rtw88` at commit
   `f1dd7c3a5b87478ab23c3dbb1f8f0d6b82f3f71c` (sha256 `88077509…00e3`) against
@@ -253,6 +262,13 @@ Entry points:
 - `steamdeck/wifi/rtw88-rfe7.patch` — adds the RFE type 7 definition to
   `rtw8821c.c` (`[7] = RTW_DEF_RFE_EXT(8821c, 0, 0, 0, 2)` and the 2.4 GHz
   path-B power-index copy). `steamdeck/wifi/rtw88.conf` is the blacklist.
+- `steamdeck/gestures/hymission-touch-tap.patch` — adds touch taps to the
+  overview. Hymission draws in the compositor, so without the patch Hyprland
+  delivers the finger to the window underneath and taps do nothing. The patch
+  claims fingers outside the workspace-swipe edge band, focuses the preview
+  under the finger and closes the overview; taps on empty space just close it.
+  `axyl-deck-gesture-plugins` applies it to the hymission release tag and
+  degrades to the unpatched overview when it no longer applies.
 - `steamdeck/config/rofi/powermenu.sh` — Deck overlay of the shared power menu
   (Sleep, Restart, Power Off, Return to Game Mode, Logout, Cancel).
 
@@ -331,14 +347,22 @@ the files exist, and registers the `hyprgrass.bind` patterns only after the
 plugin namespace appears (Hyprland reloads once after the plugin set changes).
 The binds use **two** fingers for the long-press window drag so that a
 single-finger long press still reaches the application, three fingers for the
-switcher/close/tap actions, and the bottom edge for overview (1) and the
-on-screen keyboard (2). Every action calls `axyl-deck-gesture`, which re-checks
-the state file and the focused fullscreen window. A fullscreen window must not
-lose its touches, and hyprgrass claims a touch as soon as a bind matches, so
-the binds are only registered while the `fullscreen` marker is absent and
-`workspace_swipe_touch` follows the same flag; the watcher writes the marker
-and reloads the config on every fullscreen change, then forces a re-apply of
-the swipe option after `configreloaded`.
+switcher/close/tap actions, the bottom edge for the overview and a two-finger
+tap for the on-screen keyboard (0.56 edge gestures carry no finger count, so an
+edge swipe cannot be split by finger). Every action calls `axyl-deck-gesture`,
+which re-checks the state file and the focused fullscreen window. A fullscreen
+window must not lose its touches, and hyprgrass claims a touch as soon as a bind
+matches, so the binds are only registered while the `fullscreen` marker is
+absent and `workspace_swipe_touch` follows the same flag; the watcher writes the
+marker and reloads the config on every fullscreen change, then forces a re-apply
+of the swipe option after `configreloaded`.
+
+Taps inside the overview are handled by the patched hymission rather than by
+hyprgrass: the plugin renders the overview in the compositor, so Hyprland would
+deliver the finger to the window underneath. `steamdeck/gestures/hymission-touch-tap.patch`
+claims fingers outside the workspace-swipe edge band, focuses the preview under
+the finger on release and closes the overview; taps on empty space just close
+it. The builder applies the patch after checking out the release tag.
 
 The Deck profile renders in **`hypr` scope** (`AXYL_RENDER_SCOPE=hypr`, persisted
 in `~/.config/theme/scope`). `render.py` then skips `kdeglobals`, Qt6ct, GTK,
@@ -979,8 +1003,11 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | Qt apps look unthemed | `QT_QPA_PLATFORMTHEME`/`QT_STYLE_OVERRIDE` unset | Session sets `qt6ct` + `kvantum`; `~/.config/environment.d/qt-theme.conf` mirrors it |
 | Touch gestures do nothing after a SteamOS update | `hyprgrass`/`hymission` are ABI-locked to Hyprland; the old `.so` is refused (logged, never a crash) | Run `axyl-deck-gesture status`; the boot repair rebuilds on an ABI change, or run `sudo axyl-deck-gesture-plugins build` and start a new session |
 | Bottom-edge swipe opens the Rofi window list | `hymission` is not loaded (not built or ABI mismatch) | `axyl-deck-gesture-plugins status`; the Rofi fallback is intentional |
+| Tapping a window in the overview does nothing | the overview is drawn in the compositor, so Hyprland sends the finger to the client below and the upstream hymission release has no tap handler | the builder applies `steamdeck/gestures/hymission-touch-tap.patch`; rebuild if it warned that the patch no longer applies |
 | Gestures still work over a fullscreen game | watcher not running, or `workspace_swipe_touch` was re-enabled by a reload | `pgrep -f axyl-deck-gesture-watch`; it writes `~/.local/state/axyl-deck/fullscreen` and reloads, and re-applies on `configreloaded`; check `~/.local/state/axyl-deck/gestures.log` |
-| `hyprpm update` reports no headers / missing deps | it needs `cmake cpio make hyprwayland-scanner pkgconf git gcc g++` and `XDG_RUNTIME_DIR` | `axyl-deck-gesture-plugins build` installs them and sets a private runtime dir; `hyprpm add` cannot work without a running compositor |
+| `hyprpm update` reports no headers / missing deps | it needs `cmake cpio make hyprwayland-scanner pkgconf git gcc` and `XDG_RUNTIME_DIR` | `axyl-deck-gesture-plugins build` uses the `hyprland` package headers directly when they match and only falls back to `hyprpm`, which it runs as the target user with a private runtime dir; `hyprpm add` cannot work without a running compositor |
+| `pkg-config` says a package is missing although it is installed | SteamOS deletes the developer files from its base image and keeps the package database, so `pacman -Q gtk4` succeeds with no `gtk4.pc` | The builder walks the pkg-config closure and reinstalls the same version of the owning package; do that by hand with `sudo pacman -S <pkg>` |
+| `hyprgrass` compilation fails on `hyprland/src/config/lua/...` or a similar header | the default branch tracks the latest Hyprland, but a distribution build has its own commit and no pin entry | The builder falls back to the `hl-<Hyprland version>` release tag (SteamOS v0.56.0 → `hl-0.56.0`) |
 | One-finger long press no longer selects text / drags | a one-finger `longpress` bind claims it before the app | Keep the window grab on **two** fingers (`device.lua`) |
 
 ### Build system

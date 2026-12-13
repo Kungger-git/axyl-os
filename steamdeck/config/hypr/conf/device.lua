@@ -149,8 +149,6 @@ if hyprgrass then
         -- In pixels. The panel is 1280x800, so the stock 10 px band is under
         -- 2 mm and a fingertip rarely starts inside it.
         edge_margin = 48,
-        hold_touches = true,
-        hold_touches_delay = 40,
         resize_on_border_long_press = false,
       },
     },
@@ -164,15 +162,17 @@ if gestures_active and hyprgrass then
     hl.exec_cmd(cli .. " " .. action)
   end
 
-  -- One finger up from the bottom edge: overview.
+  -- One finger up from the bottom edge: overview. Hyprland 0.56's hyprgrass
+  -- edge gestures take no finger count, so the second finger of an edge swipe
+  -- cannot be told apart from the first; the keyboard uses a two-finger tap.
   hyprgrass.bind({
     pattern = { kind = "edge", origin = "down", direction = "up" },
     action = function() run("overview") end,
   })
 
-  -- Two fingers up from the bottom edge: on-screen keyboard.
+  -- Two finger tap: on-screen keyboard.
   hyprgrass.bind({
-    pattern = { kind = "edge", origin = "down", direction = "up", fingers = 2 },
+    pattern = { kind = "tap", fingers = 2 },
     action = function() run("osk") end,
   })
 
