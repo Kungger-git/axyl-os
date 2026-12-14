@@ -252,7 +252,11 @@ Entry points:
   plugins into `~/.local/share/axyl-deck/plugins/` with an ABI stamp; `status`
   and `ensure` skip a rebuild when the stamp matches. `hyprgrass` is required,
   `hymission` is optional (Rofi fallback), and a Lua 5.5 `lua.pc` alias is
-  generated when only `lua5.5.pc` exists.
+  generated when only `lua5.5.pc` exists. The checkout is reset before every
+  patch, and both plugins are patched from `steamdeck/gestures/`: hymission for
+  overview taps, hyprgrass so it cannot cancel the touch up that Hyprland ends
+  its native edge swipe with. A patch that no longer applies is a warning, not
+  a build failure, but it is the difference between working and stuck gestures.
 - `steamdeck/bin/axyl-wifi` — patched out-of-tree `rtw88` for RTL8811CU/8821CU
   USB dongles. Builds `lwfinger/rtw88` at commit
   `f1dd7c3a5b87478ab23c3dbb1f8f0d6b82f3f71c` (sha256 `88077509…00e3`) against
@@ -274,6 +278,29 @@ Entry points:
   under the finger and closes the overview; taps on empty space just close it.
   `axyl-deck-gesture-plugins` applies it to the hymission release tag and
   degrades to the unpatched overview when it no longer applies.
+- `steamdeck/gestures/hyprgrass-swipe-up.patch` — keeps hyprgrass from
+  cancelling the touch up while `g_pUnifiedWorkspaceSwipe->isGestureInProgress()`.
+  Hyprland's `CInputManager::onTouchUp` ends its native edge swipe from that
+  event, so a cancelled up leaves the swipe in progress: the workspace view
+  freezes at the last finger position and every later touch down is ignored
+  (`CInputManager::onTouchDown` returns early while a swipe is in progress).
+  hyprgrass cancels the up whenever `send_cancel` is on and the touch focus
+  surface is gone, which is the normal case for a swipe that starts in the
+  screen-edge gap or after the last window closed.
+
+  A rebuilt plugin only takes effect in a new session: Hyprland's
+  `plugin unload`/`load` keeps the old image mapped, so the loaded code is the
+  old one even though the file on disk changed (`/proc/<Hyprland pid>/maps`
+  shows the old inode as `(deleted)`). Loading the same library from a second
+  path is not a workaround either: `g_pGestureManager`,
+  `g_pUnifiedWorkspaceSwipe` and the touch listeners are `inline`/static, so a
+  second copy double-processes every event.
+
+  Until the patched build is loaded, the bug can be cleared (not prevented) at
+  runtime:
+  `hyprctl eval 'hl.config({ plugin = { hyprgrass = { debug = { send_cancel = false } } } })'`,
+  then touch the screen once; multi-finger gestures then also leak their
+  touches to the window, so this is a stopgap only.
 - `steamdeck/config/rofi/powermenu.sh` — Deck overlay of the shared power menu
   (Sleep, Restart, Power Off, Return to Game Mode, Logout, Cancel).
 
@@ -368,6 +395,16 @@ deliver the finger to the window underneath. `steamdeck/gestures/hymission-touch
 claims fingers outside the workspace-swipe edge band, focuses the preview under
 the finger on release and closes the overview; taps on empty space just close
 it. The builder applies the patch after checking out the release tag.
+
+The left/right edge swipe is Hyprland's own (`gestures:workspace_swipe_touch`)
+and hyprgrass must not interfere with it. hyprgrass cancels the touch up when
+`send_cancel` is on and there is no valid `m_touchData.touchFocusSurface`, and
+Hyprland ends the native swipe from that same event; the swipe then stays in
+progress, the view freezes mid-swipe and `onTouchDown` ignores every later
+touch until the session restarts. `steamdeck/gestures/hyprgrass-swipe-up.patch`
+forces `cbinfo.cancelled = false` in `hkOnTouchUp` while
+`g_pUnifiedWorkspaceSwipe->isGestureInProgress()`, and leaves the cancel in
+place for every other gesture.
 
 The Deck profile renders in **`hypr` scope** (`AXYL_RENDER_SCOPE=hypr`, persisted
 in `~/.config/theme/scope`). `render.py` then skips `kdeglobals`, Qt6ct, GTK,
@@ -1015,6 +1052,7 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | `pkg-config` says a package is missing although it is installed | SteamOS deletes the developer files from its base image and keeps the package database, so `pacman -Q gtk4` succeeds with no `gtk4.pc` | The builder walks the pkg-config closure and reinstalls the same version of the owning package; do that by hand with `sudo pacman -S <pkg>` |
 | `hyprgrass` compilation fails on `hyprland/src/config/lua/...` or a similar header | the default branch tracks the latest Hyprland, but a distribution build has its own commit and no pin entry | The builder falls back to the `hl-<Hyprland version>` release tag (SteamOS v0.56.0 → `hl-0.56.0`) |
 | One-finger long press no longer selects text / drags | a one-finger `longpress` bind claims it before the app | Keep the window grab on **two** fingers (`device.lua`) |
+| Edge swipe freezes mid-way, then every edge swipe is ignored | hyprgrass cancelled the touch up that ends Hyprland's native swipe (a swipe that starts in the screen-edge gap has no surface to cancel for) | the patched build (`steamdeck/gestures/hyprgrass-swipe-up.patch`) keeps the up; rebuild with `axyl-deck-gesture-plugins build` and start a new session. A running session can only be un-stuck with the `send_cancel = false` eval above |
 
 ### Build system
 

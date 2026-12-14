@@ -335,7 +335,7 @@ hyprgrass_tag() {
 }
 
 build_hyprgrass() {
-    local dir="$WORK/hyprgrass" commit tag
+    local dir="$WORK/hyprgrass" commit tag patch
     clone_repo "$HYPRGRASS_REPO" "$dir"
     commit="$(hyprgrass_pin "$dir/hyprpm.toml" "$(current_commit)")"
     if [[ -n "$commit" ]]; then
@@ -351,7 +351,24 @@ build_hyprgrass() {
             checkout_default "$dir"
         fi
     fi
+    git -C "$dir" reset --hard --quiet >>"$LOG" 2>&1 || true
     git -C "$dir" submodule update --init --recursive >>"$LOG" 2>&1 || true
+
+    # hyprgrass swallows the touch up whenever it has nothing to cancel for,
+    # but Hyprland finishes its own edge workspace swipe from that event. A
+    # swallowed up leaves the swipe in progress, so the view freezes and every
+    # later swipe is ignored until the compositor restarts.
+    if patch="$(gesture_asset hyprgrass-swipe-up.patch)"; then
+        mkdir -p "$WORK/assets"
+        install -m644 "$patch" "$WORK/assets/hyprgrass-swipe-up.patch"
+        if git -C "$dir" apply --whitespace=nowarn "$WORK/assets/hyprgrass-swipe-up.patch" >>"$LOG" 2>&1; then
+            log "hyprgrass: applied the touch-up patch"
+        else
+            warn "hyprgrass: hyprgrass-swipe-up.patch does not apply to this source; an edge swipe can stay stuck"
+        fi
+    else
+        warn "hyprgrass: hyprgrass-swipe-up.patch is missing; an edge swipe can stay stuck"
+    fi
 
     rm -rf "$dir/build"
     meson setup "$dir/build" "$dir" >>"$LOG" 2>&1 \

@@ -1,0 +1,24 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index a7ec17d..080b649 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -14,6 +14,7 @@
+ #include <hyprland/src/event/EventBus.hpp>
+ #include <hyprland/src/managers/KeybindManager.hpp>
+ #include <hyprland/src/managers/input/InputManager.hpp>
++#include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
+ #include <hyprland/src/managers/input/trackpad/GestureTypes.hpp>
+ #include <hyprland/src/managers/input/trackpad/TrackpadGestures.hpp>
+ #include <hyprland/src/managers/input/trackpad/gestures/CloseGesture.hpp>
+@@ -64,6 +65,11 @@ void hkOnTouchDown(ITouch::SDownEvent ev, Event::SCallbackInfo& cbinfo) {
+ 
+ void hkOnTouchUp(ITouch::SUpEvent ev, Event::SCallbackInfo& cbinfo) {
+     cbinfo.cancelled = g_pGestureManager->onTouchUp(ev);
++    // Hyprland finishes its own touch workspace swipe from this event. Cancelling
++    // the up leaves that swipe in progress forever, after which every touch down
++    // is ignored and the workspace view stays where the finger let go.
++    if (g_pUnifiedWorkspaceSwipe->isGestureInProgress())
++        cbinfo.cancelled = false;
+ }
+ 
+ void hkOnTouchMove(ITouch::SMotionEvent ev, Event::SCallbackInfo& cbinfo) {

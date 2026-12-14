@@ -466,6 +466,15 @@ which claims fingers that do not start in the workspace-swipe edge band and
 focuses the preview under a tap. If the patch stops applying to a newer
 release the build still succeeds and only taps in the overview are lost.
 
+`hyprgrass` is patched as well. Hyprland ends its native edge workspace swipe
+on the touch-up event, but upstream hyprgrass cancels that event whenever it
+has no window surface to send a cancel to — which is the normal case for a
+swipe that starts in the screen-edge gap. The swipe then stays "in progress"
+for ever: its view freezes where the finger let go and every later edge swipe
+is ignored until the session restarts. `steamdeck/gestures/hyprgrass-swipe-up.patch`
+lets the up through while a native swipe is active; multi-finger gestures keep
+their cancel behaviour.
+
 Nothing is installed into `/usr`; the plugin `.so` files and their ABI stamp
 survive a SteamOS update so the repair can compare and rebuild them.
 
