@@ -536,6 +536,9 @@ SteamOS exposes no IIO sensor for it — and the panel follows the device throug
 all four orientations, touchscreen included.
 
 - Unlocked on every login, so the screen rotates as soon as the Deck is turned.
+- The daemon arms the controller's IMU itself and re-arms it after two seconds
+  of zeroed samples, so rotation keeps working when the Steam client starts
+  after the session and resets the controller's sensor settings.
 - `SUPER + ALT + R`, or clicking the rotate icon in Waybar, locks the current
   orientation and unlocks it again. The icon turns yellow while locked.
 - Entering portrait needs a 65° turn and returning to landscape needs 55°, so a

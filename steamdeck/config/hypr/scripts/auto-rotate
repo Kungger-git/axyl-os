@@ -6,7 +6,9 @@ only IIO device is the ltrf216a light sensor, amd_sfh finds no sensor hub and
 hid-steam's evdev sensor node stays silent while lizard_mode is on. The
 accelerometer and gyro are carried in the Steam Deck controller's 64-byte
 vendor HID report (report type 9, ~250 Hz), which is the same source SDL and
-Steam read, so this daemon reads /dev/hidraw* directly.
+Steam read, so this daemon reads /dev/hidraw* directly. The sensor fields are
+off by default and Steam clears them when it takes the controller over, so the
+daemon arms them with hid-steam's own feature report and re-arms after a gap.
 
 The eDP-1 panel is portrait-native (800x1280) mounted sideways, so the upright
 landscape state is transform 3 -- not 0. That value is the baseline; the other
@@ -52,6 +54,12 @@ HID_ID = "0003:000028DE:00001205"
 REPORT_TYPE = 9
 REPORT_SIZE = 0x40
 ACCEL_OFFSET = 24
+# Report 9 only carries raw sensor fields while imu_mode asks for them; the
+# value is SETTING_IMU_MODE with SEND_RAW_ACCEL|SEND_RAW_GYRO, the same setting
+# hid-steam writes when its sensor input device is opened.
+IMU_FEATURE = bytes((0x00, 0x87, 0x03, 0x30, 0x18, 0x00))
+# _IOWR('H', 0x06, len): a hidraw feature report, len includes the report id.
+HIDIOCSFEATURE = (3 << 30) | (ord("H") << 8) | 0x06 | ((REPORT_SIZE + 1) << 16)
 
 # Screen axes in the Deck's IMU frame: n = out of the panel, x = towards the
 # right edge, z = towards the top edge. Flip a sign here if a physical test
@@ -70,6 +78,8 @@ LANDSCAPE_LEAN = math.tan(math.radians(LANDSCAPE_DEG))
 STABLE = 0.45      # seconds an orientation must hold before it is applied
 COOLDOWN = 0.8     # seconds to ignore further changes after a rotation
 RECONCILE = 1.0    # seconds between checks that the compositor still agrees
+REARM = 2.0        # seconds of zeroed sensor fields before re-arming the IMU
+GRAVITY_MIN = 8000  # 1g is ~16384 LSB, so this rejects zeroed or garbage data
 # Refreshes asserted along with the transform; all stay within 1 Hz of the
 # panel's real mode so Hyprland never falls back to a custom modeline.
 REFRESH_MIN = 59.2
@@ -276,7 +286,7 @@ def classify(x: int, y: int, z: int, current: str | None = None) -> str | None:
     right = x * SIGNS["x"]
     up = z * SIGNS["z"]
     magnitude = (x * x + y * y + z * z) ** 0.5
-    if magnitude < 8000:  # not a 1g reading; the Deck is in free fall or bad data
+    if magnitude < GRAVITY_MIN:  # not a 1g reading; the Deck is in free fall or bad data
         return None
     if normal / magnitude < FACE_DOWN:
         return None  # face-down: the panel is hidden, keep the last transform
@@ -312,13 +322,34 @@ def candidates():
             yield Path("/dev") / entry.name
 
 
+def enable_imu(fd: int) -> bool:
+    """Ask the controller to stream raw accelerometer and gyro samples.
+
+    Report 9 carries zeros in the sensor fields until imu_mode is set, and
+    Steam writes its defaults back when it initialises the controller, so a
+    session that starts while Steam is still coming up loses the samples.
+    hid-steam writes this same feature report from steam_sensor_open().
+    """
+    report = bytearray(REPORT_SIZE + 1)
+    report[:len(IMU_FEATURE)] = IMU_FEATURE
+    try:
+        fcntl.ioctl(fd, HIDIOCSFEATURE, report, True)
+    except OSError as err:
+        log("IMU mode report failed: %s" % err)
+        return False
+    return True
+
+
 def open_imu() -> int | None:
     """Return an fd for the interface that carries the Deck state report."""
     for device in candidates():
         try:
-            fd = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+            fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
         except OSError:
-            continue
+            try:
+                fd = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                continue
         deadline = time.monotonic() + 0.4
         while time.monotonic() < deadline:
             ready, _, _ = select.select([fd], [], [], 0.05)
@@ -329,6 +360,7 @@ def open_imu() -> int | None:
             except OSError:
                 break
             if is_state_report(frame):
+                enable_imu(fd)
                 accel = struct.unpack_from("<hhh", frame, ACCEL_OFFSET)
                 log("IMU on %s, accel %d %d %d" % (device, accel[0], accel[1], accel[2]))
                 return fd
@@ -355,6 +387,9 @@ def daemon() -> int:
     was_locked = locked()
     next_reconcile = 0.0
     cooldown_until = 0.0
+    last_gravity = time.monotonic()
+    rearm_at = 0.0
+    rearm_denied = False
 
     if was_locked:
         # A daemon that starts while locked freezes whatever is on screen.
@@ -379,6 +414,8 @@ def daemon() -> int:
             if fd is None:
                 time.sleep(2.0)
                 continue
+            last_gravity = time.monotonic()
+            rearm_denied = False
 
         try:
             ready, _, _ = select.select([fd], [], [], 0.2)
@@ -401,6 +438,19 @@ def daemon() -> int:
                 if is_state_report(frame):
                     sample = struct.unpack_from("<hhh", frame, ACCEL_OFFSET)
             if fd is not None and sample is not None:
+                gravity = sample[0] ** 2 + sample[1] ** 2 + sample[2] ** 2
+                if gravity >= GRAVITY_MIN ** 2:
+                    last_gravity = now
+                elif not rearm_denied and now >= max(rearm_at, last_gravity + REARM):
+                    # Steam zeroes the sensor fields when it (re)initialises the
+                    # controller; assert the setting again instead of reading
+                    # zeros until the session ends.
+                    rearm_at = now + REARM
+                    if enable_imu(fd):
+                        log("IMU re-armed")
+                        last_gravity = now
+                    else:
+                        rearm_denied = True
                 name = classify(*sample, stable)
                 if name != candidate:
                     candidate, since = name, time.monotonic()

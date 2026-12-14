@@ -252,11 +252,14 @@ Entry points:
 - `steamdeck/config/hypr/scripts/auto-rotate` — accelerometer auto-rotation
   (`daemon`, `toggle`, `status`, `test`, `debug`). SteamOS exposes no IIO
   sensor for the IMU, so it reads the controller's vendor HID report (type 9,
-  accel at offset 24) and drops every report that does not match it. The panel
-  is portrait-native, so landscape is `transform 3`; the other three follow,
-  and the same value goes to `input:touchdevice:transform`. A ±0.01 Hz refresh
-  nudge is not enough to make Hyprland re-apply the rule, so each apply asserts
-  a persisted 0.1 Hz step (59.2–60.8) — see the pitfall below.
+  accel at offset 24) and drops every report that does not match it. The
+  report's sensor fields are off by default and Steam writes its defaults back
+  when it takes the controller over, so the daemon sends hid-steam's own
+  IMU-mode feature report on open and re-sends it after 2 s of zeroed samples.
+  The panel is portrait-native, so landscape is `transform 3`; the other three
+  follow, and the same value goes to `input:touchdevice:transform`. A ±0.01 Hz
+  refresh nudge is not enough to make Hyprland re-apply the rule, so each apply
+  asserts a persisted 0.1 Hz step (59.2–60.8) — see the pitfall below.
 - `steamdeck/bin/axyl-deck-gesture` — touch gesture actions (`overview`,
   `switcher`, `close`, `screenshot`, `osk`, `drag`, `toggle`, `on`/`off`,
   `sensitivity N`, `status`). Gates on
@@ -470,7 +473,10 @@ controller report gives gravity, and the orientation comes from the component
 in the panel plane — it stays decodable when the Deck is set down, because the
 back shell holds the panel a few degrees off horizontal — with hysteresis:
 portrait needs 65°, landscape returns at 55°, and only a face-down or perfectly
-level pose holds the last transform. The lock file freezes the orientation for
+level pose holds the last transform. The sensor fields in report 9 are off by
+default, so the daemon arms them with the same feature report hid-steam writes
+and re-arms after 2 s of zeros; otherwise the daemon goes blind as soon as
+Steam initialises the controller. The lock file freezes the orientation for
 games and videos; fullscreen windows deliberately do **not** inhibit rotation,
 since a fullscreen video made the common "set it down" case look broken. The
 daemon re-asserts the transform against `hyprctl reload` on a 1 s tick and
@@ -1135,6 +1141,7 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | `hyprgrass` compilation fails on `hyprland/src/config/lua/...` or a similar header | the default branch tracks the latest Hyprland, but a distribution build has its own commit and no pin entry | The builder falls back to the `hl-<Hyprland version>` release tag (SteamOS v0.56.0 → `hl-0.56.0`) |
 | One-finger long press no longer selects text / drags | a one-finger `longpress` bind claims it before the app | Keep the window grab on **two** fingers (`device.lua`) |
 | Screen does not follow the Deck | the IMU has no IIO device on SteamOS, so nothing is available through `iio-sensor-proxy` | `auto-rotate` reads `/dev/hidraw*` vendor reports instead; check `auto-rotate status` and `~/.local/state/axyl-deck/rotate.log` |
+| Rotation works for a moment after login, then the Deck stops turning | report 9's sensor fields are off by default, and Steam clears the setting when it initialises the controller, so the daemon reads zeros | the daemon arms the IMU with hid-steam's feature report and re-arms after 2 s of zeros; look for `IMU re-armed` in `rotate.log` |
 | `transform` changes but windows, Waybar and the bar layout stay in the old orientation | Hyprland 0.56 treats `transform` as a **soft** monitor property: the rule is applied without committing the output, and the hard/soft decision compares the rule against the active one field by field | Assert a refresh that differs from the last one sent (the script's persisted 0.1 Hz counter); a fixed ±0.01 Hz nudge collides with the active rule after a daemon restart or `hyprctl reload` |
 | Screen rotates while lying flat, or refuses to | the orientation is the panel-plane gravity component, not the normal | Only face-down and truly level poses hold; the back shell's tilt keeps laid-down poses decodable |
 | Rotation fights a game or a video | auto-rotation is never inhibited by fullscreen | `SUPER + ALT + R`, or click the Waybar rotate icon, to lock the current orientation |
