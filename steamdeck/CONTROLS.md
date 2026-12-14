@@ -11,9 +11,10 @@ Game Mode or KDE.
 
 ## 0. From Game Mode
 
-**Library → Axyl Deck → Play.** The tile uses the Axyl capsule art and switches
-to the Hyprland desktop the same way **Switch to Desktop** does. It is added at
-install time and put back by every repair.
+**Library → Axyl Deck → Play.** The tile uses the Axyl capsule art; its game
+page uses the matching hero, logo and icon, and Play switches to the Hyprland
+desktop the same way **Switch to Desktop** does. It is added at install time and
+put back by every repair.
 
 | Where | How |
 |---|---|

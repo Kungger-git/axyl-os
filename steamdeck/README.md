@@ -32,8 +32,8 @@ pill and physical control does, with diagrams.
   on-screen keyboard, and exposes the Deck hardware controls.
 - Adds **Axyl Deck to the Steam library**, so the desktop is one tap away in
   Game Mode: selecting it hands the session over through `steamosctl`. The entry
-  is verified and put back by every repair, and it carries Game Mode capsule
-  artwork.
+  is verified and put back by every repair, and it carries Game Mode capsule,
+  game page hero and logo artwork.
 - Runs the desktop icon through **`axyl-deck-launch`**, which verifies every
   installed file on each launch and automatically re-runs the repair (asking
   for administrator approval once) when a SteamOS update removed `/usr`.
@@ -249,7 +249,8 @@ is running (no restart, the library updates immediately) and by rewriting
 `shortcuts.vdf` when it is not. `shortcuts.vdf` is never edited underneath a
 running Steam: Steam keeps it in memory and would overwrite the change. Steam
 picks the entry's id when it adds it itself; `steam-appid` records that id so the
-capsule art follows it (a with-Steam-closed add uses the deterministic id).
+capsule, hero and logo art follows it (a with-Steam-closed add uses the
+deterministic id).
 
 ```bash
 axyl-deck-steam-library status    # exit 0 in the library, 1 missing, 3 can't tell (Steam running)
@@ -644,6 +645,9 @@ steamdeck/
   system/axyl-deck.svg
   system/grid/axyl-deck.png          Steam header art (460x215)
   system/grid/axyl-deckp.png         Steam Game Mode capsule (600x900)
+  system/grid/axyl-deck-hero.png     Steam game page hero (3840x1240)
+  system/grid/axyl-deck-logo.png     Steam game page logo (1280x400, transparent)
+  system/grid/axyl-deck-icon.png     Shortcut icon used by the game page (256x256)
   share/squeekboard/us.yaml           vendored layout for squeekboard
 ```
 

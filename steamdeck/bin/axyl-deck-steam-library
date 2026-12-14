@@ -31,6 +31,9 @@ APPID_STATE = STATE / "steam-appid"
 LAUNCHER = HOME / ".local/bin/axyl-deck-steam"
 DESKTOP_ENTRY = HOME / ".local/share/applications/axyl-deck-steam.desktop"
 ART_DIR = HOME / ".local/share/axyl-deck/grid"
+# Steam resolves a bare icon name against its own theme, not the user's; the
+# shortcut stores this absolute path instead.
+ICON = ART_DIR / "axyl-deck-icon.png"
 GRID_DIR = HOME / ".local/share/Steam/userdata"
 ENTRY_NAME = "Axyl Deck"
 EXE_NAME = "axyl-deck-steam"
@@ -164,7 +167,7 @@ def shortcut_fields(launcher: Path, appid: int) -> list:
         [STRING, "AppName", ENTRY_NAME],
         [STRING, "Exe", str(launcher)],
         [STRING, "StartDir", str(launcher.parent)],
-        [STRING, "icon", ""],
+        [STRING, "icon", str(ICON) if ICON.is_file() else ""],
         [STRING, "ShortcutPath", str(DESKTOP_ENTRY)],
         [STRING, "LaunchOptions", ""],
         [INT32, "IsHidden", int32(0)],
@@ -245,6 +248,11 @@ def upsert(node: list, launcher: Path, appid: int) -> bool:
         changed |= set_string(entry, "Exe", str(launcher))
     if not values.get("StartDir"):
         changed |= set_string(entry, "StartDir", str(launcher.parent))
+    # The steam:// add writes the .desktop Icon= name, which Steam cannot
+    # resolve outside its own theme; point at the installed PNG instead. A
+    # path the user picked in Steam properties is left alone.
+    if ICON.is_file() and values.get("icon") in ("", "axyl-deck"):
+        changed |= set_string(entry, "icon", str(ICON))
     if stored_appid(entry) is None:
         changed |= set_int32(entry, "appid", appid)
     if changed:
@@ -358,11 +366,15 @@ def art_files(appid: int) -> list[tuple[Path, Path]]:
     if steam is not None:
         ids = account_ids(steam)
         grid = steam / "userdata" / ids[0] / "config/grid" if ids else grid
-    # <id>.png is the 460x215 header, <id>p.png the 600x900 Game Mode capsule.
+    # <id>.png is the 460x215 header, <id>p.png the 600x900 Game Mode capsule,
+    # and _hero/_logo fill the game page that opens when the tile is selected.
     pairs = []
     for suffix in ("", "p"):
         source = ART_DIR / ("axyl-deck%s.png" % suffix)
         pairs.append((source, grid / ("%d%s.png" % (appid & 0xFFFFFFFF, suffix))))
+    for suffix in ("hero", "logo"):
+        source = ART_DIR / ("axyl-deck-%s.png" % suffix)
+        pairs.append((source, grid / ("%d_%s.png" % (appid & 0xFFFFFFFF, suffix))))
     return pairs
 
 

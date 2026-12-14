@@ -128,6 +128,8 @@ steamdeck/                            ← Axyl Hyprland desktop payload for stoc
   config/{hypr/conf/device.lua,hypr/scripts/auto-rotate,rofi,foot}
   system/{wayland-sessions,applications}/*.desktop, system/axyl-deck.svg
   system/grid/axyl-deck{,p}.png       ← Steam header + Game Mode capsule art
+  system/grid/axyl-deck-{hero,logo}.png ← Steam game page hero + logo art
+  system/grid/axyl-deck-icon.png      ← shortcut icon used by the game page
   assets/{axyl-deck-app,deck-controls,power-menu,waybar,session-flow}.svg  ← diagrams for CONTROLS.md
   share/squeekboard/us.yaml           ← vendored squeekboard layout (missing on SteamOS)
 build.sh                              ← assembles profile, builds image, runs mkarchiso
@@ -222,8 +224,8 @@ Entry points:
   is tested without leaving the session (`axyl-deck-steam hyprland --from-steam
   --dry-run`). Log: `~/.local/state/axyl-deck/steam.log`.
 - `steamdeck/bin/axyl-deck-steam-library` — `add`/`remove`/`status` for the
-  "Axyl Deck" Steam library entry, its `NoDisplay` `.desktop` and its capsule
-  artwork. While Steam runs it adds through Valve's
+  "Axyl Deck" Steam library entry, its `NoDisplay` `.desktop` and its capsule,
+  hero, logo and icon artwork. While Steam runs it adds through Valve's
   `steam://addnonsteamgame/<url-encoded desktop file>` (with the
   `/tmp/addnonsteamgamefile` sentinel Valve's own helper creates) and never
   touches `shortcuts.vdf`; with Steam closed it rewrites the file. It refuses
@@ -399,9 +401,12 @@ repair case — `axyl-deck-steam-library` rewrites `shortcuts.vdf` itself. Every
 repair re-adds the entry when it is gone, and `axyl-deck-launch --check` reports
 it as missing so the icon's repair path restores it. Artwork lives in
 `~/.local/share/axyl-deck/grid/` and is copied to
-`userdata/<id>/config/grid/<appid>.png` (460x215 header) and `<appid>p.png`
-(600x900 Game Mode capsule); the id is Steam's, remembered in
+`userdata/<id>/config/grid/<appid>.png` (460x215 header), `<appid>p.png`
+(600x900 Game Mode capsule), `<appid>_hero.png` (3840x1240 game page hero) and
+`<appid>_logo.png` (transparent wordmark); the id is Steam's, remembered in
 `~/.local/state/axyl-deck/steam-appid`, so re-adding never orphans the art. The
+shortcut's `icon` field points at the absolute `axyl-deck-icon.png` path,
+because a bare name only resolves inside Steam's own theme.
 entry runs `~/.local/bin/axyl-deck-steam`, which forwards to
 `axyl-switch hyprland --from-steam`: no `steam -shutdown` (Steam owns the
 transition), no sudo/polkit fallback, and inside Hyprland it only closes Steam.
