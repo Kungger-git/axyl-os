@@ -49,7 +49,11 @@ case "$chosen" in
     *Sleep)   power sleep suspend ;;
     *Restart) power restart reboot ;;
     *Power\ Off) power "power off" poweroff ;;
-    *Game\ Mode) log "game mode"; axyl-switch game --yes ;;
+    *Game\ Mode)
+        log "game mode"
+        axyl-switch game --yes 2>>"$STATE/power.log" \
+            || { log "game mode failed"; exit 1; }
+        ;;
     *Logout)  log "logout";     hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || hyprctl dispatch exit ;;
     *Cancel)  log "cancel" ;;
 esac

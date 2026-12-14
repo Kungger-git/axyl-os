@@ -244,8 +244,11 @@ def ensure_switch(target: str, timeout: float = 5.0) -> None:
     """steamosctl only writes the SDDM config for some targets; if the target
     session never appears, end the current desktop session so SDDM acts on it.
 
-    Game Mode is left alone: SteamOS restarts SDDM itself when leaving it, and
-    terminating the gamescope session races that restart.
+    A Game Mode session itself is left alone: SteamOS restarts SDDM itself when
+    leaving it, and terminating the gamescope session races that restart. But a
+    Hyprland/KDE session must still be ended for a Game Mode target, otherwise
+    SDDM never gets the chance to start gamescope (the switch silently does
+    nothing).
     """
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -253,7 +256,9 @@ def ensure_switch(target: str, timeout: float = 5.0) -> None:
             return
         time.sleep(0.5)
     now = current_session()
-    if target != "game" and now in ("hyprland", "kde") and now != target:
+    if now == "game":
+        return
+    if now in ("hyprland", "kde") and now != target:
         log("session did not change; ending it so SDDM re-reads the config")
         leave_session()
 

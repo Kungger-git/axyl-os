@@ -388,8 +388,11 @@ inherited `XDG_CURRENT_DESKTOP`, which otherwise still says Hyprland after a
 switch begins. `ensure_switch()` waits for the target session; if a Hyprland/KDE
 session does not change it ends that session (`hyprctl dispatch
 'hl.dsp.exit()'`, else `loginctl terminate-session`) so SDDM re-reads the
-temporary config. A Game Mode target is never terminated (SteamOS restarts SDDM
-itself). The fallback path temporarily disables the read-only root, writes
+temporary config. That applies to a Game Mode target too: `steamosctl
+switch-to-game-mode` only writes the one-shot config while the Hyprland session
+holds the DRM master, so leaving it alive makes the switch do nothing. Only a
+running Game Mode session is never terminated (SteamOS restarts SDDM itself when
+leaving it). The fallback path temporarily disables the read-only root, writes
 `/etc/sddm.conf.d/zzt-holo-temp-login.conf`, restores the read-only root through
 an `EXIT` trap and ends the current session so the running SDDM starts the
 requested one; it only uses `sudo -n` and never opens a password prompt.
