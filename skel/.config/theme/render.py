@@ -450,7 +450,7 @@ WAYBAR_DEFINES = """
 /* Right-hand and center modules */
 #clock, #cpu, #memory, #backlight, #pulseaudio, #network,
 #custom-battery-internal, #custom-battery-external,
-#custom-axyl, #custom-osk, #custom-battery, #tray {
+#custom-axyl, #custom-osk, #custom-rotation, #custom-battery, #tray {
   padding: 0 8px;
 }
 
@@ -472,6 +472,11 @@ WAYBAR_DEFINES = """
 
 #network.disconnected {
   color: @red;
+}
+
+/* Rotation lock: yellow while auto-rotate is held */
+#custom-rotation.locked {
+  color: @yellow;
 }
 
 /* Battery: BAT0 = internal, BAT1 = external, Deck profile = custom/battery */
@@ -672,7 +677,7 @@ def waybar_config(layout: dict, compact: bool = False) -> str:
             "height": min(int(layout["bar_height"]), 34),
             "modules-left": ["hyprland/workspaces"],
             "modules-right": [
-                "custom/axyl", "custom/osk", "backlight", "pulseaudio",
+                "custom/axyl", "custom/osk", "custom/rotation", "backlight", "pulseaudio",
                 "network", "custom/battery", "tray",
             ],
             "hyprland/workspaces": {
@@ -709,6 +714,14 @@ def waybar_config(layout: dict, compact: bool = False) -> str:
                 "tooltip": True,
                 "tooltip-format": "On-screen keyboard",
                 "on-click": "axyl-osk toggle",
+            },
+            "custom/rotation": {
+                "exec": "$HOME/.config/hypr/scripts/auto-rotate status",
+                "return-type": "json",
+                "interval": "once",
+                "signal": 12,
+                "tooltip": True,
+                "on-click": "$HOME/.config/hypr/scripts/auto-rotate toggle",
             },
             "custom/battery": {
                 "exec": "$HOME/.local/bin/waybar-battery BAT1",

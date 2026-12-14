@@ -242,6 +242,13 @@ hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("axyl-switch controls"), { descript
 hl.bind("SUPER + Page_Up",   hl.dsp.focus({ workspace = "e-1" }), { description = "Previous workspace" })
 hl.bind("SUPER + Page_Down", hl.dsp.focus({ workspace = "e+1" }), { description = "Next workspace" })
 
+-- Accelerometer auto-rotation. The panel is portrait-native, so the landscape
+-- baseline is transform 3 (the monitor rule above) and the daemon derives the
+-- other three from it, writing the same value to input:touchdevice:transform.
+-- Locking holds whatever is on screen; the state lives in $XDG_RUNTIME_DIR.
+hl.bind("SUPER + ALT + R", hl.dsp.exec_cmd("~/.config/hypr/scripts/auto-rotate toggle"),
+  { description = "Toggle auto-rotate" })
+
 -- hyprlock is a fullscreen window, so the on-screen keyboard (a layer surface)
 -- cannot be drawn above it. Locking on a Deck with no hardware keyboard would
 -- be a lockout, so the bind explains the situation instead.
@@ -272,6 +279,7 @@ hl.on("hyprland.start", function()
   hl.exec_cmd("axyl-powerd")
   hl.exec_cmd("axyl-deck-input")
   hl.exec_cmd(local_bin("axyl-deck-gesture-watch"))
+  hl.exec_cmd("~/.config/hypr/scripts/auto-rotate daemon")
   hl.exec_cmd("steam -silent")
 end)
 

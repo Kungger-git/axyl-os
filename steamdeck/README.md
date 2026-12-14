@@ -43,6 +43,10 @@ pill and physical control does, with diagrams.
   three-finger app switcher / close / screenshot. `hyprgrass` and `hymission` are
   built for the installed Hyprland, and the boot repair rebuilds them when an
   update changes its ABI.
+- Rotates the panel from the controller's accelerometer in all four
+  orientations, touchscreen included, with a hysteresis band so a small tilt
+  does not flip it. `SUPER + ALT + R` or the Waybar rotate icon locks the
+  current orientation for games and videos.
 - Carries the four Axyl designs from `master` (`ember`, `glacier`, `amber`,
   `violet`); `SUPER + SHIFT + T` previews them live and `themes.py set <name>`
   persists one. The look stays inside the Hyprland session.
@@ -332,6 +336,7 @@ button.
 | `SUPER + E` | Dolphin |
 | `SUPER + SHIFT + K` / `SUPER + CTRL + K` | On-screen keyboard |
 | `SUPER + SHIFT + O` | Deck Controls |
+| `SUPER + ALT + R` | Lock / unlock accelerometer auto-rotation |
 | `SUPER + SHIFT + Escape` | Return to Steam Game Mode |
 | `SUPER + SHIFT + Q` | Power menu |
 | `SUPER + /` | Keybind cheat sheet |
@@ -483,6 +488,28 @@ them — that is why window drag uses **two** fingers instead of a long press on
 one finger, which would fight text selection in the app. If you prefer the
 application's own three-finger gestures, switch gestures off.
 
+### Auto-rotation
+
+The Deck's accelerometer is read straight from the controller's HID report —
+SteamOS exposes no IIO sensor for it — and the panel follows the device through
+all four orientations, touchscreen included.
+
+- Unlocked on every login, so the screen rotates as soon as the Deck is turned.
+- `SUPER + ALT + R`, or clicking the rotate icon in Waybar, locks the current
+  orientation and unlocks it again. The icon turns yellow while locked.
+- Entering portrait needs a 65° turn and returning to landscape needs 55°, so a
+  slight tilt does not flip the screen.
+- A face-down or perfectly level Deck holds the last orientation instead of
+  guessing.
+- Rotation is **not** inhibited by fullscreen windows; lock it before a game or
+  a video.
+
+`~/.config/hypr/scripts/auto-rotate` (`daemon`, `toggle`, `status`, `test`,
+`debug`) does the work. The lock and orientation live in `$XDG_RUNTIME_DIR`;
+the log is `~/.local/state/axyl-deck/rotate.log`. Verified on the LCD Deck — if
+the controller never exposes the state report, `status` says so and the panel
+simply stays in landscape.
+
 ### Lock screen is disabled
 
 `hyprlock` is a fullscreen window and `squeekboard` is a layer surface, so the
@@ -563,6 +590,7 @@ steamdeck/
   wifi/rtw88-rfe7.patch               RFE type 7 support for rtw8821c
   wifi/rtw88.conf                     modprobe blacklist for in-kernel rtw88
   config/hypr/conf/device.lua         Deck monitor, input, binds, Steam autostart
+  config/hypr/scripts/auto-rotate     accelerometer auto-rotation daemon
   config/rofi/config.rasi             touch-friendly launcher
   config/rofi/powermenu.sh            six-action Deck power menu
   config/foot/foot.ini                compact terminal
@@ -586,6 +614,7 @@ Runtime state lives in `~/.local/state/axyl-deck/`:
 | `drag` | present while a two-finger window drag is in progress |
 | `fullscreen` | present while a fullscreen window is focused; the config registers no gesture binds then |
 | `gestures.log` | gesture actions, skipped gestures and drag-to-edge moves |
+| `rotate.log` | orientation changes, applied transforms and rotation-lock toggles |
 | `gesture-build.log` | latest `axyl-deck-gesture-plugins` build output |
 | `launcher.log` | desktop-icon checks and repairs |
 | `packages-before.txt` | package set at install time |

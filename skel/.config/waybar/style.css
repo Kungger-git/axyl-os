@@ -59,7 +59,7 @@
 /* Right-hand and center modules */
 #clock, #cpu, #memory, #backlight, #pulseaudio, #network,
 #custom-battery-internal, #custom-battery-external,
-#custom-axyl, #custom-osk, #custom-battery, #tray {
+#custom-axyl, #custom-osk, #custom-rotation, #custom-battery, #tray {
   padding: 0 8px;
 }
 
@@ -81,6 +81,11 @@
 
 #network.disconnected {
   color: @red;
+}
+
+/* Rotation lock: yellow while auto-rotate is held */
+#custom-rotation.locked {
+  color: @yellow;
 }
 
 /* Battery: BAT0 = internal, BAT1 = external, Deck profile = custom/battery */

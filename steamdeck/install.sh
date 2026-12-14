@@ -592,6 +592,7 @@ validate() {
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
+    [[ -x "$TARGET_HOME/.config/hypr/scripts/auto-rotate" ]] || missing+=("auto-rotate")
     [[ -f "$SESSION_DIR/axyl-hyprland.desktop" ]] || missing+=("session entry")
     [[ -f "$SDDM_CONFIG" ]] || missing+=("SDDM session dir")
     [[ -f "$DISCOVERY_DROPIN" ]] || missing+=("session discovery")

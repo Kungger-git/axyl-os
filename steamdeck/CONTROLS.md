@@ -260,6 +260,7 @@ shared Axyl binds plus the three Deck desktop targets.
 | `SUPER + Q` | Close window |
 | `SUPER + SHIFT + K` | On-screen keyboard |
 | `SUPER + SHIFT + O` | Deck Controls |
+| `SUPER + ALT + R` | Lock / unlock auto-rotation |
 | `SUPER + SHIFT + Z` | Axyl Deck app |
 | `SUPER + Page_Up` / `SUPER + Page_Down` | Previous / next workspace |
 | `SUPER + SHIFT + Escape` | Return to Game Mode |

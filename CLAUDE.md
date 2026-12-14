@@ -124,7 +124,7 @@ steamdeck/                            ← Axyl Hyprland desktop payload for stoc
   install.sh, uninstall.sh            ← package + session + user install / removal
   CONTROLS.md                         ← visual guide: app buttons, Waybar, physical controls
   bin/{axyl-deck-launch,axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd,axyl-deck-input}
-  config/{hypr/conf/device.lua,rofi,foot}
+  config/{hypr/conf/device.lua,hypr/scripts/auto-rotate,rofi,foot}
   system/{wayland-sessions,applications}/*.desktop, system/axyl-deck.svg
   assets/{axyl-deck-app,deck-controls,power-menu,waybar,session-flow}.svg  ← diagrams for CONTROLS.md
   share/squeekboard/us.yaml           ← vendored squeekboard layout (missing on SteamOS)
@@ -219,6 +219,14 @@ Entry points:
 - `steamdeck/bin/axyl-deck-input` — controller bridge; reads the Deck's HID
   reports and injects uinput keyboard/mouse events so the D-pad, sticks and
   trackpads reach native Wayland clients; `--check` reports device state.
+- `steamdeck/config/hypr/scripts/auto-rotate` — accelerometer auto-rotation
+  (`daemon`, `toggle`, `status`, `test`, `debug`). SteamOS exposes no IIO
+  sensor for the IMU, so it reads the controller's vendor HID report (type 9,
+  accel at offset 24) and drops every report that does not match it. The panel
+  is portrait-native, so landscape is `transform 3`; the other three follow,
+  and the same value goes to `input:touchdevice:transform`. A ±0.01 Hz refresh
+  nudge is not enough to make Hyprland re-apply the rule, so each apply asserts
+  a persisted 0.1 Hz step (59.2–60.8) — see the pitfall below.
 - `steamdeck/bin/axyl-deck-gesture` — touch gesture actions (`overview`,
   `switcher`, `close`, `screenshot`, `osk`, `drag`, `toggle`, `on`/`off`,
   `sensitivity N`, `status`). Gates on
@@ -368,8 +376,9 @@ Mode) and `SUPER + TAB` (overview; the stock group-next bind is removed first).
 It adds the Steam Input desktop targets `SUPER + SHIFT + Z` (Axyl Deck app) and
 `SUPER + Page_Up` / `SUPER + Page_Down` (previous / next workspace).
 Because `hl.bind` appends, it first removes the stock binds with
-`pcall(hl.unbind, ...)`. It also autostarts `axyl-powerd`, `axyl-deck-input`,
-`axyl-deck-gesture-watch` and `steam -silent` on `hyprland.start`.
+`pcall(hl.unbind, ...)`. It adds `SUPER + ALT + R` (lock auto-rotation) and
+autostarts `axyl-powerd`, `axyl-deck-input`, `axyl-deck-gesture-watch`,
+`auto-rotate daemon` and `steam -silent` on `hyprland.start`.
 
 Touch gestures are loaded from the same file. It reads
 `~/.local/state/axyl-deck/gestures` (`on`/`off`) and `gesture-sensitivity`
@@ -405,6 +414,17 @@ touch until the session restarts. `steamdeck/gestures/hyprgrass-swipe-up.patch`
 forces `cbinfo.cancelled = false` in `hkOnTouchUp` while
 `g_pUnifiedWorkspaceSwipe->isGestureInProgress()`, and leaves the cancel in
 place for every other gesture.
+
+Auto-rotation is handled by `auto-rotate`, not by the gesture watcher. The
+controller report gives gravity, and the orientation comes from the component
+in the panel plane — it stays decodable when the Deck is set down, because the
+back shell holds the panel a few degrees off horizontal — with hysteresis:
+portrait needs 65°, landscape returns at 55°, and only a face-down or perfectly
+level pose holds the last transform. The lock file freezes the orientation for
+games and videos; fullscreen windows deliberately do **not** inhibit rotation,
+since a fullscreen video made the common "set it down" case look broken. The
+daemon re-asserts the transform against `hyprctl reload` on a 1 s tick and
+refreshes the Waybar `custom/rotation` module with `SIGRTMIN+12`.
 
 The Deck profile renders in **`hypr` scope** (`AXYL_RENDER_SCOPE=hypr`, persisted
 in `~/.config/theme/scope`). `render.py` then skips `kdeglobals`, Qt6ct, GTK,
@@ -1052,6 +1072,10 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | `pkg-config` says a package is missing although it is installed | SteamOS deletes the developer files from its base image and keeps the package database, so `pacman -Q gtk4` succeeds with no `gtk4.pc` | The builder walks the pkg-config closure and reinstalls the same version of the owning package; do that by hand with `sudo pacman -S <pkg>` |
 | `hyprgrass` compilation fails on `hyprland/src/config/lua/...` or a similar header | the default branch tracks the latest Hyprland, but a distribution build has its own commit and no pin entry | The builder falls back to the `hl-<Hyprland version>` release tag (SteamOS v0.56.0 → `hl-0.56.0`) |
 | One-finger long press no longer selects text / drags | a one-finger `longpress` bind claims it before the app | Keep the window grab on **two** fingers (`device.lua`) |
+| Screen does not follow the Deck | the IMU has no IIO device on SteamOS, so nothing is available through `iio-sensor-proxy` | `auto-rotate` reads `/dev/hidraw*` vendor reports instead; check `auto-rotate status` and `~/.local/state/axyl-deck/rotate.log` |
+| `transform` changes but windows, Waybar and the bar layout stay in the old orientation | Hyprland 0.56 treats `transform` as a **soft** monitor property: the rule is applied without committing the output, and the hard/soft decision compares the rule against the active one field by field | Assert a refresh that differs from the last one sent (the script's persisted 0.1 Hz counter); a fixed ±0.01 Hz nudge collides with the active rule after a daemon restart or `hyprctl reload` |
+| Screen rotates while lying flat, or refuses to | the orientation is the panel-plane gravity component, not the normal | Only face-down and truly level poses hold; the back shell's tilt keeps laid-down poses decodable |
+| Rotation fights a game or a video | auto-rotation is never inhibited by fullscreen | `SUPER + ALT + R`, or click the Waybar rotate icon, to lock the current orientation |
 | Edge swipe freezes mid-way, then every edge swipe is ignored | hyprgrass cancelled the touch up that ends Hyprland's native swipe (a swipe that starts in the screen-edge gap has no surface to cancel for) | the patched build (`steamdeck/gestures/hyprgrass-swipe-up.patch`) keeps the up; rebuild with `axyl-deck-gesture-plugins build` and start a new session. A running session can only be un-stuck with the `send_cancel = false` eval above |
 
 ### Build system
