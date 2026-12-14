@@ -10,7 +10,7 @@ means the toggle, the fullscreen pause and the fallbacks are all in one place.
     axyl-deck-gesture close         close the focused window
     axyl-deck-gesture screenshot    region screenshot
     axyl-deck-gesture osk           on-screen keyboard
-    axyl-deck-gesture drag          start or stop the drag-to-workspace watcher
+    axyl-deck-gesture drag          toggle the drag marker by hand (the bind writes it)
     axyl-deck-gesture toggle        enable/disable touch gestures
     axyl-deck-gesture on|off        set the touch gesture state
     axyl-deck-gesture sensitivity N set the gesture sensitivity (1-10)
@@ -215,8 +215,8 @@ def osk() -> int:
 def drag() -> int:
     """Toggle the drag marker the watcher daemon follows."""
     if not gestures_enabled() or fullscreen_focused():
-        # The Lua binding still starts the drag; only the workspace chase is
-        # skipped, so the marker must not be left behind either.
+        # The watcher reads the gesture state itself, so a marker left behind
+        # while gestures are paused would follow the next touch.
         DRAG.unlink(missing_ok=True)
         log("drag: skipped")
         return 0

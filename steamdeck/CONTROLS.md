@@ -113,7 +113,7 @@ The switch is one-shot: a crash or power cycle always lands in Game Mode.
 | — | Touchscreen, bottom edge | Swipe up: overview. Two-finger tap: on-screen keyboard |
 | — | Touchscreen, overview | Tap a window to focus it and close the overview |
 | — | Touchscreen, left / right edge | Swipe inward: previous / next workspace |
-| — | Touchscreen, two fingers | Press and hold, then drag a window to an edge to move it |
+| — | Touchscreen, two fingers | Press and hold: lift the window and drag it; drag it to a left/right edge to move it to that workspace |
 | — | Touchscreen, three fingers | Left / right: window switcher. Down: close. Tap: screenshot |
 
 The back paddles are on the rear of the Deck, so the picture does not badge

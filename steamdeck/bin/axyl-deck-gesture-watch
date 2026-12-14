@@ -10,10 +10,12 @@ Two jobs that the Hyprland configuration cannot do on its own:
    native touch workspace swipe is switched off at the same time; it is the
    only 1:1 finger-following swipe, so it stays on everywhere else.
 
-2. Move a window to the neighbouring workspace when a two-finger drag reaches a
-   screen edge. hyprgrass drags the window under the finger; this daemon turns
-   that into `hl.dsp.window.move()`, which switches the workspace with the
-   window. The marker file is written by `axyl-deck-gesture drag`.
+2. Drag the window under the fingers for a two-finger hold, and move it to the
+   neighbouring workspace when the drag reaches a screen edge. Hyprland's own
+   mouse drag picks its target from the pointer, which on a touchscreen stays
+   wherever the last touch left it, so hyprgrass only warps the pointer to the
+   fingers and this daemon does the moving itself. The marker file is written
+   and removed by the longpress bind in ~/.config/hypr/conf/device.lua.
 
 Started by Hyprland on hyprland.start through ~/.config/hypr/conf/device.lua,
 so it also stops when the session stops. A lock file keeps it single-instance
@@ -43,7 +45,10 @@ REARM_PX = 90
 DWELL = 0.35
 COOLDOWN = 0.9
 MAX_MOVES = 6
+MAX_STEP = 32
+IDLE_GRAB = 8.0
 POLL = 0.08
+FOLLOW_POLL = 0.012
 DISCARD_WINDOW = 1.5
 LOG_LIMIT = 128 * 1024
 
@@ -135,6 +140,25 @@ def set_swipe_touch(directory: Path, enabled: bool) -> bool:
     return True
 
 
+def monitor_box(monitor: dict) -> tuple[float, float, float, float] | None:
+    """Logical position and size of a monitor.
+
+    The JSON reports the panel's native size; a rotated panel (transform 1 or
+    3) is laid out with the axes swapped, and scale divides the logical size.
+    """
+    try:
+        mx, my = float(monitor["x"]), float(monitor["y"])
+        width, height = float(monitor["width"]), float(monitor["height"])
+        transform = int(monitor.get("transform", 0))
+        scale = float(monitor.get("scale", 1.0)) or 1.0
+    except (KeyError, TypeError, ValueError):
+        return None
+    width, height = width / scale, height / scale
+    if transform % 2:
+        width, height = height, width
+    return mx, my, width, height
+
+
 class Watcher:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -142,6 +166,7 @@ class Watcher:
         self.monitors: list[dict] = []
         self.monitors_at = 0.0
         self.drag_seen = False
+        self.grab: dict | None = None
         self.moves = 0
         self.armed = True
         self.entered: tuple[int, float] | None = None
@@ -188,28 +213,163 @@ class Watcher:
 
     def monitor_at(self, x: float, y: float) -> dict | None:
         for monitor in self.monitor_list():
-            try:
-                mx, my = float(monitor["x"]), float(monitor["y"])
-                mw, mh = float(monitor["width"]), float(monitor["height"])
-            except (KeyError, TypeError, ValueError):
+            box = monitor_box(monitor)
+            if box is None:
                 continue
-            if mx <= x < mx + mw and my <= y < my + mh:
+            mx, my, width, height = box
+            if mx <= x < mx + width and my <= y < my + height:
                 return monitor
         monitors = self.monitor_list()
         return monitors[0] if monitors else None
 
+    def window_at(self, x: float, y: float) -> dict | None:
+        """Topmost mapped window on the active workspace under a point."""
+        clients = json_request(self.directory, "clients")
+        if not isinstance(clients, list):
+            return None
+        workspace = json_request(self.directory, "activeworkspace")
+        active = workspace.get("id") if isinstance(workspace, dict) else None
+        found = []
+        for window in clients:
+            if not isinstance(window, dict) or not window.get("mapped") or window.get("hidden"):
+                continue
+            try:
+                wx, wy = window["at"]
+                ww, wh = window["size"]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not (wx <= x < wx + ww and wy <= y < wy + wh):
+                continue
+            if active is not None and (window.get("workspace") or {}).get("id") != active:
+                continue
+            found.append(window)
+        if not found:
+            return None
+        # Hyprland draws floating windows above tiled ones, and within a layer
+        # the most recently focused window is on top, so prefer floating and
+        # then the lowest focusHistoryID (0 is the focused window).
+        found.sort(
+            key=lambda window: (
+                0 if window.get("floating") else 1,
+                window.get("focusHistoryID", 1 << 30),
+            )
+        )
+        return found[0]
+
+    def dispatch(self, expression: str) -> bool:
+        answer = request(self.directory, "dispatch " + expression).strip()
+        if answer.startswith("ok"):
+            return True
+        log("dispatch failed: %r (%s)" % (answer, expression.split("(")[0]))
+        return False
+
     def start_drag(self) -> None:
-        log("drag started")
         self.drag_seen = True
+        self.grab = None
         self.moves = 0
         self.armed = True
         self.entered = None
         self.cooldown_until = 0.0
 
+        cursor = json_request(self.directory, "cursorpos")
+        if not isinstance(cursor, dict):
+            return
+        try:
+            x, y = float(cursor["x"]), float(cursor["y"])
+        except (KeyError, TypeError, ValueError):
+            return
+        window = self.window_at(x, y)
+        if window is None:
+            log("drag started without a window under the fingers")
+            return
+        address = window.get("address")
+        try:
+            wx, wy = window["at"]
+            ww, wh = window["size"]
+        except (KeyError, TypeError, ValueError):
+            return
+        if not address:
+            return
+        self.grab = {
+            "address": address,
+            "workspace": (window.get("workspace") or {}).get("id"),
+            "floating": bool(window.get("floating")),
+            "geometry": (wx, wy, ww, wh),
+            "anchor": None,
+            "moved": False,
+            "touched": time.monotonic(),
+            # hyprgrass warps the pointer to the fingers just after the bind
+            # fires; let that settle so the window does not jump by whatever
+            # the pointer was doing before.
+            "settle_until": time.monotonic() + 0.15,
+        }
+        log("drag started on %s" % address)
+
+    def lift(self) -> None:
+        """Float a tiled window in place, keeping its tile geometry."""
+        wx, wy, ww, wh = self.grab["geometry"]
+        address = self.grab["address"]
+        if not self.dispatch(
+            'hl.dsp.window.float({ action = "toggle", window = "address:%s" })' % address
+        ):
+            self.grab = None
+            return
+        # Floating gives the window a default geometry; put the tile geometry
+        # back so it looks lifted from where the fingers are.
+        self.dispatch('hl.dsp.window.resize({ x = %d, y = %d, window = "address:%s" })' % (round(ww), round(wh), address))
+        self.dispatch('hl.dsp.window.move({ x = %d, y = %d, window = "address:%s" })' % (round(wx), round(wy), address))
+        self.grab["floating"] = True
+
     def stop_drag(self) -> None:
         log("drag stopped")
         self.drag_seen = False
+        self.grab = None
         self.entered = None
+
+    def follow_grab(self, x: float, y: float) -> None:
+        if self.grab is None:
+            return
+        if time.monotonic() < self.grab["settle_until"]:
+            self.grab["anchor"] = (x, y)
+            return
+        if self.grab["anchor"] is None:
+            self.grab["anchor"] = (x, y)
+            return
+        anchor_x, anchor_y = self.grab["anchor"]
+        dx = round(x - anchor_x)
+        dy = round(y - anchor_y)
+        if dx == 0 and dy == 0:
+            return
+        if (
+            not self.grab["moved"]
+            and (abs(dx) > MAX_STEP or abs(dy) > MAX_STEP)
+        ):
+            # hyprgrass warps the pointer to the fingers on the first touch
+            # event after the long press (and again when the second finger
+            # registers). That is a jump, not a finger, and it is always the
+            # first thing that happens, so follow the new position instead of
+            # dragging the window there. Once the window is moving, deltas are
+            # the fingers and are applied as they come.
+            self.grab["anchor"] = (x, y)
+            self.grab["touched"] = time.monotonic()
+            return
+        if not self.grab["floating"]:
+            # Lift only once the fingers actually move: a long press that is
+            # released in place must not leave the window floating.
+            self.lift()
+            if self.grab is not None:
+                self.grab["anchor"] = (x, y)
+            return
+        address = self.grab["address"]
+        if self.dispatch(
+            'hl.dsp.window.move({ x = %d, y = %d, relative = true, window = "address:%s" })'
+            % (dx, dy, address)
+        ):
+            self.grab["anchor"] = (anchor_x + dx, anchor_y + dy)
+            self.grab["moved"] = True
+            self.grab["touched"] = time.monotonic()
+        else:
+            self.grab = None
 
     def discard_drag(self, reason: str) -> None:
         """Drop the drag marker and ignore a marker that arrives late.
@@ -230,18 +390,25 @@ class Watcher:
             log("drag marker discarded: %s" % reason)
 
     def move_window(self, direction: int) -> None:
-        workspace = "e+1" if direction > 0 else "e-1"
-        answer = request(
-            self.directory,
-            'dispatch hl.dsp.window.move({ workspace = "%s", follow = true })' % workspace,
-        ).strip()
-        if answer.startswith("ok"):
-            log("drag moved the window to workspace %s" % workspace)
-        else:
-            log("could not move the window to %s: %r" % (workspace, answer))
+        workspace = self.grab["workspace"]
+        if not isinstance(workspace, int) or workspace < 0:
+            self.grab = None
+            return
+        target = workspace + direction
+        address = self.grab["address"]
+        moved = self.dispatch(
+            'hl.dsp.window.move({ workspace = %d, follow = true, window = "address:%s" })'
+            % (target, address)
+        )
+        if moved:
+            log("drag moved the window to workspace %d" % target)
+        self.grab = None
         self.moves += 1
         self.cooldown_until = time.monotonic() + COOLDOWN
         self.armed = False
+
+    def poll_timeout(self) -> float:
+        return FOLLOW_POLL if self.grab is not None else POLL
 
     def poll_drag(self) -> None:
         if not gestures_enabled():
@@ -267,16 +434,21 @@ class Watcher:
             return
 
         monitor = self.monitor_at(x, y)
-        if monitor is None or self.moves >= MAX_MOVES:
+        self.follow_grab(x, y)
+        if self.grab is not None and time.monotonic() - self.grab["touched"] > IDLE_GRAB:
+            # The release callback can be lost when the fingers come up right
+            # after the long press fires; a grab that has not moved for this
+            # long is a marker nothing will ever stop.
+            self.discard_drag("grab idle")
+            return
+        if monitor is None or self.grab is None or not self.grab["moved"] or self.moves >= MAX_MOVES:
             return
 
-        try:
-            left = float(monitor["x"])
-            width = float(monitor["width"])
-        except (KeyError, TypeError, ValueError):
+        box = monitor_box(monitor)
+        if box is None:
             return
+        left, _, width, _ = box
         right = left + width
-
         direction = 0
         if x <= left + EDGE_PX:
             direction = -1
@@ -353,7 +525,7 @@ def main() -> int:
         try:
             while True:
                 try:
-                    ready, _, _ = select.select([events], [], [], POLL)
+                    ready, _, _ = select.select([events], [], [], watcher.poll_timeout())
                 except (OSError, ValueError):
                     break
                 if ready:

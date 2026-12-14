@@ -229,8 +229,13 @@ Entry points:
   reloads the config when the focus enters or leaves fullscreen (hyprgrass
   claims a touch as soon as a bind matches, so the binds are removed and
   `gestures:workspace_swipe_touch` is switched off together), and follows the
-  two-finger drag marker to move a window to the neighbouring workspace at a
-  screen edge.
+  two-finger drag marker to drag the window under the fingers, and moves it to
+  the neighbouring workspace when the drag reaches a screen edge. Hyprland's
+  own mouse drag is not used: it picks its target from the pointer, which on a
+  touchscreen stays wherever the last touch left it. The longpress bind writes
+  and removes the marker itself (no helper process), so the release lands
+  before hyprgrass warps the pointer back, which the watcher would read as a
+  finger move.
 - `steamdeck/bin/axyl-deck-gesture-plugins` — root-only builder for `hyprgrass`
   and `hymission`. The `hyprland` package already ships full headers in
   `/usr/include`, so those are used when `src/version.h` matches the running
@@ -1005,6 +1010,7 @@ Live timezone `Asia/Manila`, hostname `axyl`, clock synced by systemd-timesyncd 
 | Bottom-edge swipe opens the Rofi window list | `hymission` is not loaded (not built or ABI mismatch) | `axyl-deck-gesture-plugins status`; the Rofi fallback is intentional |
 | Tapping a window in the overview does nothing | the overview is drawn in the compositor, so Hyprland sends the finger to the client below and the upstream hymission release has no tap handler | the builder applies `steamdeck/gestures/hymission-touch-tap.patch`; rebuild if it warned that the patch no longer applies |
 | Gestures still work over a fullscreen game | watcher not running, or `workspace_swipe_touch` was re-enabled by a reload | `pgrep -f axyl-deck-gesture-watch`; it writes `~/.local/state/axyl-deck/fullscreen` and reloads, and re-applies on `configreloaded`; check `~/.local/state/axyl-deck/gestures.log` |
+| Two-finger drag moves nothing, or the wrong window | Hyprland's own mouse drag picks its target from the pointer, and a touchscreen never moves the pointer | the watcher drags the window itself with `hl.dsp.window.move()`; keep `axyl-deck-gesture-watch` running and the longpress bind on `mouse = true` |
 | `hyprpm update` reports no headers / missing deps | it needs `cmake cpio make hyprwayland-scanner pkgconf git gcc` and `XDG_RUNTIME_DIR` | `axyl-deck-gesture-plugins build` uses the `hyprland` package headers directly when they match and only falls back to `hyprpm`, which it runs as the target user with a private runtime dir; `hyprpm add` cannot work without a running compositor |
 | `pkg-config` says a package is missing although it is installed | SteamOS deletes the developer files from its base image and keeps the package database, so `pacman -Q gtk4` succeeds with no `gtk4.pc` | The builder walks the pkg-config closure and reinstalls the same version of the owning package; do that by hand with `sudo pacman -S <pkg>` |
 | `hyprgrass` compilation fails on `hyprland/src/config/lua/...` or a similar header | the default branch tracks the latest Hyprland, but a distribution build has its own commit and no pin entry | The builder falls back to the `hl-<Hyprland version>` release tag (SteamOS v0.56.0 → `hl-0.56.0`) |

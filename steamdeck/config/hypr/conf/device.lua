@@ -198,17 +198,28 @@ if gestures_active and hyprgrass then
     action = function() run("screenshot") end,
   })
 
-  -- Two finger hold: grab the window. hyprgrass calls this action on press
-  -- and on release, and `hl.dsp.window.drag()` begins on the press and ends
-  -- on the release; the helper also tells the watcher daemon to follow the
-  -- finger to a screen edge, where it moves the window to that workspace.
+  -- Two finger hold: grab the window. hyprgrass calls this action on press and
+  -- on release and warps the pointer to the fingers; the watcher daemon follows
+  -- that pointer. Hyprland's own window drag is not used: it picks its target
+  -- from the pointer, which on a touchscreen is wherever the last touch left
+  -- it. The marker is written and removed right here instead of through
+  -- `axyl-deck-gesture drag` so the release lands before hyprgrass warps the
+  -- pointer back, which the watcher would otherwise read as a finger move.
+  local drag_marker = gesture_state .. "/drag"
   hyprgrass.bind({
     pattern = { kind = "longpress", fingers = 2 },
     mouse = true,
     action = function()
+      if state_file_exists("drag") then
+        os.remove(drag_marker)
+        return
+      end
       if not gesture_allowed() then return end
-      hl.dsp.window.drag()()
-      hl.exec_cmd(cli .. " drag")
+      local handle = io.open(drag_marker, "w")
+      if handle then
+        handle:write(string.format("%d\n", os.time()))
+        handle:close()
+      end
     end,
   })
 end

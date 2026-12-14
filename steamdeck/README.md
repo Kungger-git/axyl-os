@@ -410,7 +410,7 @@ the boot repair rebuilds them after a SteamOS update.
 | One finger, swipe up from the bottom edge | Overview (Mission Control style); `SUPER + Tab` does the same |
 | Tap a window in the overview | Focus it and close the overview; tapping empty space just closes it |
 | One finger, swipe inward from the left / right edge | Previous / next workspace; Hyprland's native touch swipe follows the finger 1:1 |
-| Two fingers, swipe up from the bottom edge | On-screen keyboard |
+| Two-finger tap | On-screen keyboard |
 | Two fingers, press and hold, then drag | Grab the window under the fingers and move it; drag it to a left/right edge to move it to the next workspace |
 | Three fingers, swipe left / right | Rofi window switcher |
 | Three fingers, swipe down | Close the focused window |
@@ -430,7 +430,10 @@ axyl-deck-gesture overview        # open the overview (also the Rofi fallback)
 While a fullscreen window is focused the gesture bindings are removed and the
 native touch swipe is switched off, so a fullscreen game or video keeps every
 touch. `axyl-deck-gesture-watch` follows the focused window and reloads the
-config when fullscreen is entered or left. The state lives in
+config when fullscreen is entered or left. It also does the window drag itself:
+hyprgrass only warps the pointer to the fingers, because Hyprland's mouse drag
+would otherwise pick the window under the pointer, which on a touchscreen is
+wherever the last touch left it. The state lives in
 `~/.local/state/axyl-deck/{gestures,gesture-sensitivity}`; the watcher tracks
 the fullscreen marker in the same directory.
 
