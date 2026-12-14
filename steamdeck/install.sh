@@ -590,6 +590,7 @@ validate() {
     [[ -f "$TARGET_HOME/.local/share/axyl-deck/plugins/hyprgrass.so" ]] \
         || warn "touch gestures are not built; run: sudo axyl-deck-gesture-plugins build"
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
+    [[ -x "$TARGET_HOME/.config/rofi/display-sleep.sh" ]] || missing+=("display-sleep.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
     [[ -x "$TARGET_HOME/.config/hypr/scripts/auto-rotate" ]] || missing+=("auto-rotate")

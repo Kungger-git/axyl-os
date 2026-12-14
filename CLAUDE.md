@@ -768,7 +768,7 @@ The README gallery in `docs/screenshots/` is captured from the built ISO, not re
 | Editor | Neovim | vendored `lazy.nvim` tree + parsers; no network at startup |
 | Shell | zsh + Starship | autosuggestions, syntax highlighting, completion |
 | Audio | PipeWire / WirePlumber | `wpctl`, `pactl`, pavucontrol |
-| Lock / idle | hyprlock + hypridle | autolock disabled; DPMS off after 330 s |
+| Lock / idle | hyprlock + hypridle | autolock disabled; DPMS off after 330 s (`SUPER + SHIFT + I` changes it) |
 | Clipboard | cliphist + wl-clipboard | `wl-paste --watch cliphist store` in autostart |
 | Screenshots | grim + slurp + jq | `~/.local/bin/screenshot` |
 | Wallpaper | none | solid `misc.background_color`; Hyprland logo/mascot disabled |
@@ -781,6 +781,7 @@ Helpers that are **not** auto-started (run them manually or from a bind): `bt-de
 - `rofi/services.sh` — toggles Bluetooth, Early OOM, Wi-Fi adapters, and installed services (Docker/SSH/Apache/Proton VPN); plus NetworkManager wait-online (systemd) and the Hyprland effects switch. Detects systemd vs runit at runtime (`/run/systemd/system`), uses `systemctl` or `sv` + `runsvdir` symlinks; root actions via passwordless sudo, else `pkexec`. `--list` prints the menu without opening rofi.
 - `rofi/keybinds.sh` — reads `hyprctl binds` (JSON, falling back to the plain listing when `hyprctl binds -j` emits malformed JSON for Lua binds) and renders the cheat sheet. `--list` prints text.
 - `rofi/wifi.sh` — scans and joins Wi-Fi networks through `nmcli`, with a rofi password prompt and a disconnect/rescan entry. `--list` prints the visible networks.
+- `rofi/display-sleep.sh` — sets the hypridle display-off timeout (1/5/10/15/30/60 minutes or never) by rewriting only the DPMS `disable` listener in `~/.config/hypr/hypridle.conf`, then restarts hypridle. `--list`, `--status` and `--set <value>` work without rofi.
 
 ### Effects switch
 
@@ -829,6 +830,7 @@ All binds use **Super**. Source: `skel/.config/hypr/conf/keybinds.lua`.
 | `SUPER + SHIFT + Q` | Power menu |
 | `SUPER + SHIFT + M` | Services menu |
 | `SUPER + SHIFT + N` | Wi-Fi menu |
+| `SUPER + SHIFT + I` | Display sleep timer (1/5/10/15/30/60 min or never) |
 | `SUPER + SHIFT + E` | Exit Hyprland (`hyprshutdown` if present, else `hl.dsp.exit()`) |
 | `SUPER + SHIFT + R` | Reload Hyprland config |
 | `SUPER + SHIFT + B` | Reload Waybar |

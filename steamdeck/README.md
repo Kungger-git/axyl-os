@@ -336,6 +336,7 @@ button.
 | `SUPER + E` | Dolphin |
 | `SUPER + SHIFT + K` / `SUPER + CTRL + K` | On-screen keyboard |
 | `SUPER + SHIFT + O` | Deck Controls |
+| `SUPER + SHIFT + I` | Display sleep timer (Rofi) |
 | `SUPER + ALT + R` | Lock / unlock accelerometer auto-rotation |
 | `SUPER + SHIFT + Escape` | Return to Steam Game Mode |
 | `SUPER + SHIFT + Q` | Power menu |

@@ -209,6 +209,7 @@ Mode and KDE are untouched. Its log is
 | Use only the Deck buttons | The controller bridge handles them automatically (section 6) |
 | Take a screenshot | **R4**, or `SUPER + SHIFT + C` |
 | Change TDP / fan / brightness | **Quick Access**, or the **Deck Controls** app button |
+| Keep the screen from turning off | `SUPER + SHIFT + I`, then **Never** |
 | Fix things after a SteamOS update | **Setup / Repair** |
 | See what went wrong | **Logs** |
 

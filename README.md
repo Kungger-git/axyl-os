@@ -369,6 +369,9 @@ the live build.
   blur, shadows, and animations off at runtime.
 - **Wi-Fi menu**: `Super + Shift + N` opens a Rofi list of visible networks from
   `nmcli`, with a password prompt, disconnect, and rescan.
+- **Display sleep menu**: `Super + Shift + I` opens a Rofi timer for the
+  hypridle display timeout (1, 5, 10, 15, 30 or 60 minutes, or never). The
+  choice is written to `~/.config/hypr/hypridle.conf` and hypridle restarts.
 - **Theme engine**: `~/.config/theme/render.py` renders Hyprland, Waybar,
   Mako/Rofi, Foot/Kitty, Starship, Neovim, Cava, KDE, Qt6ct, and GTK. Colours
   and layout both come from `~/.config/theme/palette.json`; the four shipped
@@ -464,6 +467,7 @@ All bindings use **Super**.
 | `Super + Shift + Q` | Power menu |
 | `Super + Shift + M` | Services menu (Bluetooth, Wi-Fi, Docker, VPN, effects) |
 | `Super + Shift + N` | Wi-Fi menu (scan and join networks) |
+| `Super + Shift + I` | Display sleep timer (1/5/10/15/30/60 min or never) |
 | `Super + Shift + R` | Reload Hyprland |
 | `Super + /` | Keybind cheat sheet |
 | `Super + Shift + T` | Theme picker |
