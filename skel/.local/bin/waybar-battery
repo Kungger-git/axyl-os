@@ -1,7 +1,7 @@
 #!/bin/sh
-# waybar-battery - dual-battery helper for waybar's "custom" module.
+# waybar-battery - battery helper for waybar's "custom" module.
 #
-# Usage: waybar-battery BAT0|BAT1
+# Usage: waybar-battery [BAT0|BAT1|auto]
 #
 # Prints one JSON line for waybar ("return-type": "json"):
 #   {"text": "...", "tooltip": "...", "class": ["..."]}
@@ -9,14 +9,17 @@
 # - text is the capacity icon + percent for the requested pack, or empty when
 #   that pack is not present. Waybar hides a custom module whose text is empty,
 #   so the external pill appears/disappears on plug/unplug by itself.
-# - tooltip always describes both packs plus the combined total, so hovering
-#   either pill shows the whole picture.
+# - "auto" (the default) uses BAT0 when present, otherwise BAT1. A machine with
+#   one pack gets a single unlabelled pill; the Int/Ext labels only appear when
+#   both packs are present.
+# - tooltip describes the present packs plus the combined total on dual-battery
+#   machines, so hovering either pill shows the whole picture.
 #
 # Reads sysfs directly (no upower), so a whole run is a handful of reads.
 # POWER_SUPPLY can be overridden to test the missing-battery path.
 
 PS=${POWER_SUPPLY:-/sys/class/power_supply}
-BAT=${1:-BAT0}
+BAT=${1:-auto}
 WARN_PCT=${WARN_PCT:-20}
 CRIT_PCT=${CRIT_PCT:-10}
 
@@ -100,6 +103,10 @@ time_left() {
 }
 
 # gather NAME -> g_present g_status g_pct g_now g_full g_design g_power g_limit
+#
+# g_now/g_full/g_design are normalised to micro-Wh. Batteries expose either
+# energy_* in micro-Wh or charge_* in micro-Ah; the latter are converted with
+# voltage_now so the tooltip and percentage work on both.
 gather() {
   g_present=0
   g_status=Unknown
@@ -109,6 +116,7 @@ gather() {
   g_design=0
   g_power=0
   g_limit=100
+  g_voltage=0
 
   d="$PS/$1"
   [ -d "$d" ] || return 0
@@ -122,22 +130,41 @@ gather() {
 
   read_sys "$d/status"
   [ -n "$REPLY" ] && g_status=$REPLY
-  read_sys "$d/energy_now"
-  [ -n "$REPLY" ] && g_now=$REPLY
-  read_sys "$d/energy_full"
-  [ -n "$REPLY" ] && g_full=$REPLY
-  read_sys "$d/energy_full_design"
-  [ -n "$REPLY" ] && g_design=$REPLY
+  read_sys "$d/energy_now"; e_now=${REPLY:-0}
+  read_sys "$d/energy_full"; e_full=${REPLY:-0}
+  read_sys "$d/energy_full_design"; e_design=${REPLY:-0}
+  read_sys "$d/charge_now"; c_now=${REPLY:-0}
+  read_sys "$d/charge_full"; c_full=${REPLY:-0}
+  read_sys "$d/charge_full_design"; c_design=${REPLY:-0}
+  read_sys "$d/current_now"; c_current=${REPLY#-}
+  [ -n "$c_current" ] || c_current=0
   read_sys "$d/power_now"
   [ -n "$REPLY" ] && g_power=${REPLY#-}
+  read_sys "$d/voltage_now"; g_voltage=${REPLY:-0}
+  if [ "$g_voltage" -eq 0 ]; then
+    read_sys "$d/voltage_min_design"
+    [ -n "$REPLY" ] && g_voltage=$REPLY
+  fi
   read_sys "$d/charge_control_end_threshold"
   [ -n "$REPLY" ] && g_limit=$REPLY
+
+  if [ "$e_full" -gt 0 ]; then
+    g_now=$e_now g_full=$e_full g_design=$e_design
+  elif [ "$c_full" -gt 0 ] && [ "$g_voltage" -gt 0 ]; then
+    g_now=$(( c_now * g_voltage / 1000000 ))
+    g_full=$(( c_full * g_voltage / 1000000 ))
+    g_design=$(( c_design * g_voltage / 1000000 ))
+  fi
 
   if [ "$g_full" -gt 0 ]; then
     g_pct=$(( (g_now * 100 + g_full / 2) / g_full ))
   else
     read_sys "$d/capacity"
     [ -n "$REPLY" ] && g_pct=$REPLY
+  fi
+
+  if [ "$g_power" -eq 0 ] && [ "$c_current" -gt 0 ] && [ "$g_voltage" -gt 0 ]; then
+    g_power=$(( c_current * g_voltage / 1000000 ))
   fi
 }
 
@@ -175,25 +202,34 @@ e_now=$g_now e_full=$g_full e_design=$g_design e_power=$g_power e_limit=$g_limit
 total_now=0
 total_full=0
 total_power=0
+total_charge_now=0
+total_charge_full=0
+total_capacity=0
+battery_count=0
 for d in "$PS"/*; do
   [ -d "$d" ] || continue
   read_sys "$d/type"
   [ "$REPLY" = "Battery" ] || continue
   read_sys "$d/present"
   [ "$REPLY" = "0" ] && continue
-  read_sys "$d/energy_now"
-  n=${REPLY:-0}
-  read_sys "$d/energy_full"
-  f=${REPLY:-0}
-  read_sys "$d/power_now"
-  p=${REPLY:-0}
-  total_now=$(( total_now + n ))
-  total_full=$(( total_full + f ))
+  read_sys "$d/energy_now"; total_now=$(( total_now + ${REPLY:-0} ))
+  read_sys "$d/energy_full"; total_full=$(( total_full + ${REPLY:-0} ))
+  read_sys "$d/charge_now"; total_charge_now=$(( total_charge_now + ${REPLY:-0} ))
+  read_sys "$d/charge_full"; total_charge_full=$(( total_charge_full + ${REPLY:-0} ))
+  read_sys "$d/capacity"; total_capacity=$(( total_capacity + ${REPLY:-0} ))
+  read_sys "$d/power_now"; p=${REPLY:-0}
   total_power=$(( total_power + ${p#-} ))
+  battery_count=$(( battery_count + 1 ))
 done
 
 total_pct=0
-[ "$total_full" -gt 0 ] && total_pct=$(( (total_now * 100 + total_full / 2) / total_full ))
+if [ "$total_full" -gt 0 ]; then
+  total_pct=$(( (total_now * 100 + total_full / 2) / total_full ))
+elif [ "$total_charge_full" -gt 0 ]; then
+  total_pct=$(( (total_charge_now * 100 + total_charge_full / 2) / total_charge_full ))
+elif [ "$battery_count" -gt 0 ]; then
+  total_pct=$(( (total_capacity + battery_count / 2) / battery_count ))
+fi
 
 on_ac=0
 for d in "$PS"/*; do
@@ -212,37 +248,62 @@ fi
 
 # ------------------------------------------------------- requested pack only
 case $BAT in
+  BAT0) my_present=$i_present my_status=$i_status my_pct=$i_pct my_name=Int ;;
   BAT1) my_present=$e_present my_status=$e_status my_pct=$e_pct my_name=Ext ;;
-  *)    my_present=$i_present my_status=$i_status my_pct=$i_pct my_name=Int ;;
+  *)
+    if [ "$i_present" -eq 1 ]; then
+      my_present=$i_present my_status=$i_status my_pct=$i_pct my_name=Int
+    elif [ "$e_present" -eq 1 ]; then
+      my_present=$e_present my_status=$e_status my_pct=$e_pct my_name=Ext
+    else
+      my_present=0 my_status=Unknown my_pct=0 my_name=
+    fi ;;
 esac
 
+present_packs=$(( i_present + e_present ))
+
 if [ "$my_present" -eq 1 ]; then
-  text="$(icon_for "$my_pct") $my_name $my_pct%"
+  if [ "$present_packs" -le 1 ]; then
+    text="$(icon_for "$my_pct") $my_pct%"
+  else
+    text="$(icon_for "$my_pct") $my_name $my_pct%"
+  fi
 else
   text=
 fi
 
 classes="\"$(status_class "$my_status")\""
-if [ "$total_pct" -le "$CRIT_PCT" ]; then
-  classes="$classes,\"critical\""
-elif [ "$total_pct" -le "$WARN_PCT" ]; then
-  classes="$classes,\"warning\""
+# Charging is always green; low-charge colours only apply while discharging.
+if [ "$my_status" != "Charging" ]; then
+  if [ "$total_pct" -lt "$CRIT_PCT" ]; then
+    classes="$classes,\"critical\""
+  elif [ "$total_pct" -lt "$WARN_PCT" ]; then
+    classes="$classes,\"warning\""
+  fi
 fi
 
-tooltip="<b>Battery</b> · $power_state\\n\\n"
-tooltip="$tooltip$(block Internal BAT0 "$i_present" "$i_pct" "$i_status" "$i_now" "$i_full" "$i_design" "$i_power" "$i_limit")\\n\\n"
-tooltip="$tooltip$(block External BAT1 "$e_present" "$e_pct" "$e_status" "$e_now" "$e_full" "$e_design" "$e_power" "$e_limit")"
+if [ "$present_packs" -gt 1 ]; then
+  tooltip="<b>Battery</b> · $power_state\\n\\n"
+  tooltip="$tooltip$(block Internal BAT0 "$i_present" "$i_pct" "$i_status" "$i_now" "$i_full" "$i_design" "$i_power" "$i_limit")\\n\\n"
+  tooltip="$tooltip$(block External BAT1 "$e_present" "$e_pct" "$e_status" "$e_now" "$e_full" "$e_design" "$e_power" "$e_limit")"
 
-if [ "$total_full" -gt 0 ]; then
-  tooltip="$tooltip\\n\\n<b>Total</b> · $(wh "$total_now") / $(wh "$total_full") Wh · $total_pct%"
-  if [ "$total_power" -gt 0 ]; then
-    tooltip="$tooltip · $(watt "$total_power") W"
-    if [ "$on_ac" -eq 1 ] && [ "$total_now" -lt "$total_full" ]; then
-      tooltip="$tooltip · $(fmt_mins $(( (total_full - total_now) * 60 / total_power ))) to full"
-    elif [ "$on_ac" -eq 0 ] && [ "$total_now" -gt 0 ]; then
-      tooltip="$tooltip · $(fmt_mins $(( total_now * 60 / total_power ))) to empty"
+  if [ "$total_full" -gt 0 ]; then
+    tooltip="$tooltip\\n\\n<b>Total</b> · $(wh "$total_now") / $(wh "$total_full") Wh · $total_pct%"
+    if [ "$total_power" -gt 0 ]; then
+      tooltip="$tooltip · $(watt "$total_power") W"
+      if [ "$on_ac" -eq 1 ] && [ "$total_now" -lt "$total_full" ]; then
+        tooltip="$tooltip · $(fmt_mins $(( (total_full - total_now) * 60 / total_power ))) to full"
+      elif [ "$on_ac" -eq 0 ] && [ "$total_now" -gt 0 ]; then
+        tooltip="$tooltip · $(fmt_mins $(( total_now * 60 / total_power ))) to empty"
+      fi
     fi
   fi
+elif [ "$i_present" -eq 1 ]; then
+  tooltip="<b>Battery</b> · $power_state\\n\\n$(block Battery BAT0 "$i_present" "$i_pct" "$i_status" "$i_now" "$i_full" "$i_design" "$i_power" "$i_limit")"
+elif [ "$e_present" -eq 1 ]; then
+  tooltip="<b>Battery</b> · $power_state\\n\\n$(block Battery BAT1 "$e_present" "$e_pct" "$e_status" "$e_now" "$e_full" "$e_design" "$e_power" "$e_limit")"
+else
+  tooltip="<b>Battery</b> · not connected"
 fi
 
 printf '{"text":"%s","tooltip":"%s","class":[%s]}\n' "$text" "$tooltip" "$classes"

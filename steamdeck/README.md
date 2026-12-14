@@ -25,8 +25,8 @@ pill and physical control does, with diagrams.
 - Copies the shared `skel/` desktop config, then overlays the Deck profile from
   `steamdeck/config/`: 1280x800 landscape monitor, touchpad/gesture tuning and
   1280x800 Foot/Rofi profiles. `render.py` draws a compact, theme-aware Waybar
-  for the Deck (numeric workspaces, no CPU/RAM pills) while following the
-  selected design's bar style, position and margins.
+  for the Deck (numeric workspaces, no CPU/RAM pills, one auto-detected battery
+  pill) while following the selected design's bar style, position and margins.
 - Registers **Axyl Deck**, a GTK3 app (also on the desktop and in Rofi) that
   switches sessions, opens Steam Big Picture, opens a terminal, toggles the
   on-screen keyboard, and exposes the Deck hardware controls.

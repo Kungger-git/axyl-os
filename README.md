@@ -275,8 +275,10 @@ and Neovim. `Ctrl+Alt+F2` should show a separate text login.
 Additional checks on the installed target:
 
 ```bash
-# One Waybar pill per pack; a single-battery VM shows only the internal pill.
+# One Waybar pill per pack; a single-battery machine (the Deck) gets one
+# unlabelled pill from "auto".
 ~/.local/bin/waybar-battery BAT0
+~/.local/bin/waybar-battery auto
 ~/.local/bin/battery-guard --status
 
 # Services menu (Super+Shift+M) lists only installed services.
@@ -360,8 +362,9 @@ the live build.
 - **Shell**: zsh + Starship, autosuggestions, syntax highlighting
 - **Audio**: PipeWire/WirePlumber, `wpctl`, pavucontrol
 - **Bluetooth**: bluez + a small default-sink helper
-- **Batteries**: `waybar-battery` renders one Waybar pill per pack (BAT0/BAT1)
-  and hides packs that are absent; `battery-guard` sends low-charge and
+- **Batteries**: `waybar-battery` renders one Waybar pill per pack (BAT0/BAT1),
+  hides packs that are absent, and collapses to one unlabelled pill with
+  `auto` on single-battery machines; `battery-guard` sends low-charge and
   charge-limit notifications from sysfs
 - **Services menu**: Rofi toggles Bluetooth, Early OOM, Wi-Fi adapters, and
   installed services; uses `systemctl` on Arch and `sv` on Artix. It also offers a

@@ -669,7 +669,8 @@ def waybar_config(layout: dict, compact: bool = False) -> str:
     }
     if compact:
         # The Deck's 1280x800 panel cannot hold the desktop module set, so the
-        # compact profile keeps numeric workspaces and only the essentials.
+        # compact profile keeps numeric workspaces and only the essentials. The
+        # Deck battery is a single auto-detected pill, not the Int/Ext pair.
         for module in ("custom/logo", "cpu", "memory",
                        "custom/battery-internal", "custom/battery-external"):
             config.pop(module, None)
@@ -724,7 +725,7 @@ def waybar_config(layout: dict, compact: bool = False) -> str:
                 "on-click": "$HOME/.config/hypr/scripts/auto-rotate toggle",
             },
             "custom/battery": {
-                "exec": "$HOME/.local/bin/waybar-battery BAT1",
+                "exec": "$HOME/.local/bin/waybar-battery auto",
                 "return-type": "json",
                 "interval": 10,
                 "tooltip": True,

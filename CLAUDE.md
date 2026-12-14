@@ -85,7 +85,7 @@ skel/                                 ← shared /etc/skel, injected by build.sh
     screenshot                        ← grim + slurp, saves + copies to clipboard
     start-audio.sh                    ← PipeWire bootstrap (systemd or manual)
     bt-default-sink.sh                ← keeps a bluez sink as default (manual helper)
-    waybar-battery                    ← JSON battery module for Waybar (BAT0/BAT1)
+    waybar-battery                    ← JSON battery module for Waybar (BAT0/BAT1/auto)
     battery-guard                     ← low-charge / charge-limit notifications (manual helper)
     hypr-effects                      ← runtime blur/shadow/animation switch
     timer                             ← themed ASCII countdown timer
@@ -432,9 +432,10 @@ KDE colour schemes and `gsettings`, so switching back to KDE leaves its desktop
 untouched. It also writes a **compact Waybar** for 1280x800: `waybar_config(...,
 compact=True)` drops the logo, CPU, RAM and dual-battery pills, keeps numeric
 workspaces and `custom/axyl` + `custom/osk`, caps the height at 34, and still
-follows the design's bar style, position and margins. `AXYL_FONT_MONO="JetBrains
-Mono"` / `AXYL_FONT_ICON="Symbols Nerd Font"` match the fonts SteamOS actually
-ships.
+follows the design's bar style, position and margins. The remaining battery pill
+calls `waybar-battery auto`, so the Deck shows one unlabelled pill instead of
+the desktop's Int/Ext pair. `AXYL_FONT_MONO="JetBrains Mono"` /
+`AXYL_FONT_ICON="Symbols Nerd Font"` match the fonts SteamOS actually ships.
 
 **On-screen keyboard:** squeekboard only raises itself for a `text-input-v3`
 client, and Rofi never does, so `axyl-osk` toggles it through its D-Bus API
