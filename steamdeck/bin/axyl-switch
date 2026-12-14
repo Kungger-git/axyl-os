@@ -5,6 +5,9 @@ The same script is the desktop application (GTK3) and a CLI:
 
     axyl-switch                  open the app
     axyl-switch hyprland         one-shot switch to the Axyl Hyprland session
+    axyl-switch hyprland --from-steam
+                                 switch from the Steam library shortcut
+    axyl-switch --dry-run ...    print what a switch would run
     axyl-switch kde              one-shot switch to the KDE desktop session
     axyl-switch game             return to Steam Game Mode
     axyl-switch steam            open Steam Big Picture
@@ -284,7 +287,8 @@ def fallback_login(session: str) -> bool:
     return True
 
 
-def switch_to(session: str, fallback: str | None = None) -> None:
+def switch_to(session: str, fallback: str | None = None,
+              close_first: bool = True, dry_run: bool = False) -> None:
     if session == HYPR_SESSION:
         missing = hypr_problems()
         if missing:
@@ -293,7 +297,14 @@ def switch_to(session: str, fallback: str | None = None) -> None:
                 + ".\nRun Setup / Repair first."
             )
 
-    close_steam()
+    if dry_run:
+        if close_first:
+            print("would close Steam first")
+        print("would run: steamosctl switch-to-desktop-mode %s" % session)
+        return
+
+    if close_first:
+        close_steam()
     result = run(["steamosctl", "switch-to-desktop-mode", session], timeout=45)
     detail = (result.stderr or result.stdout or "").strip()
     # The SteamOS manager can exit while Steam shuts down; retry once.
@@ -316,18 +327,37 @@ def switch_to(session: str, fallback: str | None = None) -> None:
     )
 
 
-def switch_hyprland() -> None:
-    switch_to(HYPR_SESSION, HYPR_SESSION)
+def switch_hyprland(from_steam: bool = False, dry_run: bool = False) -> None:
+    if from_steam:
+        # Launched from the Steam library shortcut. Steam is either running
+        # inside Game Mode, where steamosctl owns the transition, or inside a
+        # Hyprland Big Picture session, where the only sensible result is
+        # closing Steam. Never shut Steam down first and never fall back to a
+        # sudo/polkit prompt from here: Steam waits on this process.
+        if current_session() == "hyprland":
+            log("Axyl Deck selected inside Hyprland; closing Steam")
+            if dry_run:
+                print("would close Steam (already in Hyprland)")
+                return
+            close_steam()
+            return
+        switch_to(HYPR_SESSION, None, close_first=False, dry_run=dry_run)
+        return
+    switch_to(HYPR_SESSION, HYPR_SESSION, dry_run=dry_run)
 
 
-def switch_kde() -> None:
+def switch_kde(dry_run: bool = False) -> None:
     target = kde_session()
     if not target:
         raise SwitchError("No KDE desktop session reported by SteamOS.")
-    switch_to(target, target)
+    switch_to(target, target, dry_run=dry_run)
 
 
-def switch_game() -> None:
+def switch_game(dry_run: bool = False) -> None:
+    if dry_run:
+        print("would close Steam")
+        print("would run: steamosctl switch-to-game-mode")
+        return
     close_steam()
     result = run(["steamosctl", "switch-to-game-mode"], timeout=45)
     if result.returncode == 0:
@@ -1024,6 +1054,18 @@ def battery_percent() -> str:
 
 
 # ----------------------------------------------------------------------- CLI ---
+def library_state() -> str:
+    helper = HOME / ".local/bin/axyl-deck-steam-library"
+    if not helper.is_file():
+        return "helper missing"
+    result = run([str(helper), "status"], timeout=25)
+    return {
+        0: "in the library",
+        1: "missing (repair to add it)",
+        3: "unverified (Steam is running)",
+    }.get(result.returncode, "unreadable")
+
+
 def cli_status() -> int:
     state = status()
     print("Session:          %s" % state["session_label"])
@@ -1033,6 +1075,7 @@ def cli_status() -> int:
         print("Hyprland missing: %s" % ", ".join(state["hypr_missing"]))
     else:
         print("Hyprland:         ready")
+    print("Steam library:    %s" % library_state())
     print("TDP:              %s W" % state["tdp"])
     print("Governor:         %s" % (state["governor"] or "?"))
     print("Battery:          %s%%" % battery_percent())
@@ -1041,7 +1084,8 @@ def cli_status() -> int:
 
 def cli_logs() -> int:
     found = False
-    for path in (LOG, STATE / "session.log", STATE / "power.log"):
+    for path in (LOG, STATE / "session.log", STATE / "power.log",
+                 STATE / "steam.log"):
         if path.is_file():
             print("== %s ==" % path)
             print("\n".join(path.read_text(errors="replace").splitlines()[-200:]))
@@ -1071,8 +1115,12 @@ def cli_setup(yes: bool) -> int:
 
 def main(argv: list[str]) -> int:
     STATE.mkdir(parents=True, exist_ok=True)
-    command = argv[0] if argv else "gui"
+    args = [arg for arg in argv
+            if arg not in ("--from-steam", "--from-game-mode", "--dry-run")]
+    command = args[0] if args else "gui"
     yes = "--yes" in argv
+    from_steam = "--from-steam" in argv or "--from-game-mode" in argv
+    dry_run = "--dry-run" in argv
 
     if command in ("-h", "--help", "help"):
         print(__doc__.strip())
@@ -1084,13 +1132,13 @@ def main(argv: list[str]) -> int:
     if command in ("setup", "repair"):
         return cli_setup(yes)
     if command in ("hyprland", "hypr"):
-        switch_hyprland()
+        switch_hyprland(from_steam=from_steam, dry_run=dry_run)
         return 0
     if command in ("kde", "desktop", "plasma"):
-        switch_kde()
+        switch_kde(dry_run=dry_run)
         return 0
     if command in ("game", "steamos", "gamemode"):
-        switch_game()
+        switch_game(dry_run=dry_run)
         return 0
     if command == "steam":
         launch_steam()

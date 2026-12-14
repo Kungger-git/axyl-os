@@ -123,9 +123,11 @@ docker/
 steamdeck/                            ← Axyl Hyprland desktop payload for stock SteamOS (steam-deck branch)
   install.sh, uninstall.sh            ← package + session + user install / removal
   CONTROLS.md                         ← visual guide: app buttons, Waybar, physical controls
-  bin/{axyl-deck-launch,axyl-switch,axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd,axyl-deck-input}
+  bin/{axyl-deck-launch,axyl-switch,axyl-deck-steam,axyl-deck-steam-library,
+       axyl-hyprland-session,axyl-deck,axyl-osk,axyl-powerd,axyl-deck-input}
   config/{hypr/conf/device.lua,hypr/scripts/auto-rotate,rofi,foot}
   system/{wayland-sessions,applications}/*.desktop, system/axyl-deck.svg
+  system/grid/axyl-deck{,p}.png       ← Steam header + Game Mode capsule art
   assets/{axyl-deck-app,deck-controls,power-menu,waybar,session-flow}.svg  ← diagrams for CONTROLS.md
   share/squeekboard/us.yaml           ← vendored squeekboard layout (missing on SteamOS)
 build.sh                              ← assembles profile, builds image, runs mkarchiso
@@ -207,6 +209,32 @@ Entry points:
   plugins and their state. Packages and backups are kept.
 - `steamdeck/bin/axyl-switch` — GTK3 app **and** CLI (`hyprland`, `kde`, `game`,
   `steam`, `terminal`, `keyboard`, `controls`, `status`, `logs`, `setup`).
+  `--dry-run` prints what a switch would run. `hyprland --from-steam` (alias
+  `--from-game-mode`) is the Game Mode path: it never shuts Steam down first
+  (Steam owns that transition), never uses the sudo/polkit SDDM fallback, and
+  inside Hyprland it only closes Steam (Big Picture) instead of switching.
+- `steamdeck/bin/axyl-deck-steam` — the Steam library entry point. Steam launches
+  it from Gamescope; it strips Steam's runtime environment
+  (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `PYTHON*`, `SteamAppId`), pins `PATH` and
+  `XDG_RUNTIME_DIR`, runs `axyl-switch hyprland --from-steam` in the foreground
+  (so the D-Bus request lands before gamescope is torn down) and always exits 0
+  so Steam never shows an error. Arguments are forwarded, which is how the entry
+  is tested without leaving the session (`axyl-deck-steam hyprland --from-steam
+  --dry-run`). Log: `~/.local/state/axyl-deck/steam.log`.
+- `steamdeck/bin/axyl-deck-steam-library` — `add`/`remove`/`status` for the
+  "Axyl Deck" Steam library entry, its `NoDisplay` `.desktop` and its capsule
+  artwork. While Steam runs it adds through Valve's
+  `steam://addnonsteamgame/<url-encoded desktop file>` (with the
+  `/tmp/addnonsteamgamefile` sentinel Valve's own helper creates) and never
+  touches `shortcuts.vdf`; with Steam closed it rewrites the file. It refuses
+  symlinked VDFs, aborts on an unknown VDF value type (never guesses a payload
+  length), proves the parse/serialize round trip is byte-exact before writing,
+  writes a temp file in the same directory, verifies it, `os.replace`s it and
+  keeps five timestamped backups. `upsert` only fixes `AppName`/`Exe`/`StartDir`
+  so Steam Input, overlay, launch options, playtime and Steam's own appid
+  survive; missing `appid` is set to a deterministic `crc32|0x80000000`.
+  `status` exits 0 present, 1 missing, 2 refused, 3 unverified (Steam running and
+  the file not flushed).
 - `steamdeck/bin/axyl-hyprland-session` — SDDM session wrapper; sets the Qt/
   Wayland env, renders the palette, pins `DBUS_SESSION_BUS_ADDRESS` to the
   systemd user bus and execs `start-hyprland` (falling back to `Hyprland`; a
@@ -364,6 +392,20 @@ itself). The fallback path temporarily disables the read-only root, writes
 an `EXIT` trap and ends the current session so the running SDDM starts the
 requested one; it only uses `sudo -n` and never opens a password prompt.
 
+**Steam library entry.** `install.sh` adds "Axyl Deck" to the *running* Steam
+client through `steam://addnonsteamgame` (Steam flushes `shortcuts.vdf` within a
+second, which is what makes `status` reliable); with Steam closed — the boot
+repair case — `axyl-deck-steam-library` rewrites `shortcuts.vdf` itself. Every
+repair re-adds the entry when it is gone, and `axyl-deck-launch --check` reports
+it as missing so the icon's repair path restores it. Artwork lives in
+`~/.local/share/axyl-deck/grid/` and is copied to
+`userdata/<id>/config/grid/<appid>.png` (460x215 header) and `<appid>p.png`
+(600x900 Game Mode capsule); the id is Steam's, remembered in
+`~/.local/state/axyl-deck/steam-appid`, so re-adding never orphans the art. The
+entry runs `~/.local/bin/axyl-deck-steam`, which forwards to
+`axyl-switch hyprland --from-steam`: no `steam -shutdown` (Steam owns the
+transition), no sudo/polkit fallback, and inside Hyprland it only closes Steam.
+
 `steamdeck/config/hypr/conf/device.lua` is loaded last by
 `skel/.config/hypr/hyprland.lua` via `pcall(require, "conf.device")`. It sets the
 Deck monitor (`eDP-1`, `preferred`, `scale 1`, **`transform 3`** — the panel
@@ -479,10 +521,12 @@ XTest events can duplicate a press inside XWayland windows.
 
 Runtime state is in `~/.local/state/axyl-deck/`: `switch.log`, `session.log`,
 `keyboard.log`, `power.log`, `power.lock`, `input.log`, `input.lock`,
-`packages-before.txt`, `launcher.log`, `repair.log`, `tree/`
+`packages-before.txt`, `launcher.log`, `repair.log`, `steam.log`,
+`steam-appid`, `tree/`
 (staged repair copy used by `axyl-deck-launch` and `axyl-switch setup`, which
-run `pkexec install.sh --repair --yes --user deck`), and `backup-*/` (timestamped
-user-file backups; never deleted by uninstall).
+run `pkexec install.sh --repair --yes --user deck`), `backup-*/` and
+`steam-backup-*-shortcuts.vdf` (timestamped backups; never deleted by
+uninstall).
 
 Pitfalls:
 
@@ -502,6 +546,13 @@ Pitfalls:
 | Deck buttons, sticks or trackpads do nothing in the desktop | Steam Input injects through XTest, which never reaches native Wayland clients | Keep `axyl-deck-input` running (`--check`, `input.log`); it injects uinput events |
 | A Deck press acts twice in an XWayland app | Steam Input's own XTest event also lands in X11 windows | Expected; Wayland clients, Hyprland and Rofi see only the bridge |
 | `hyprctl` fails over ssh | session env missing / stale instance dirs | `axyl-switch` sets `XDG_RUNTIME_DIR` and picks the newest live `hypr/*/.socket.sock` |
+| Axyl Deck never appears in the Game Mode library | install ran with Steam closed, or the entry was deleted in Steam | `axyl-deck-steam-library status` (1 = missing); `install.sh --repair` or the boot repair re-adds it. Steam must read `shortcuts.vdf` once, so the entry shows after the client's next start |
+| `axyl-deck-steam-library add` reports `unverified` | Steam is running and has not written `shortcuts.vdf` yet | Not an error: the entry is in Steam's memory. Run `status` after the next boot or with Steam closed |
+| `remove` refuses with "Steam is running" | Steam rewrites `shortcuts.vdf` from memory and would drop the change | Library → Axyl Deck → Manage → Remove non-Steam game, or close Steam and re-run `remove` |
+| Selecting Axyl Deck in Game Mode does nothing | `steam.log` will say why: `hypr_problems()` ("Hyprland is not ready") or `steamosctl` refusing | Re-run `install.sh --repair`, then `axyl-switch hyprland` from a terminal; the wrapper always exits 0 so Steam never shows the error itself |
+| Other shortcuts or playtime lost after a repair | `shortcuts.vdf` was written by hand instead of through `axyl-deck-steam-library` | The helper only fixes `AppName`/`Exe`/`StartDir`, keeps Steam's `appid` and every user field, verifies the round trip and backs the file up to `steam-backup-*` |
+| `install.sh` fails with `cannot create directory .../share/axyl-deck/grid` | an older root phase created `~/.local/share/axyl-deck` as root for the package cache | Fixed by `install_system()` (it re-owns the directory); for existing installs `sudo chown -R "$USER" ~/.local/share/axyl-deck` |
+| A Deck press in Game Mode launches the desktop twice | Steam Input's own XTest event and the bridge both fire | Not applicable in Game Mode (the bridge only runs inside Hyprland); the entry exits immediately |
 | SteamOS update removes the packages | updates rewrite `/usr` | `axyl-deck-repair.service` rebuilds them before SDDM at the next boot (`repair.log`); the Axyl Deck icon (`axyl-deck-launch`) or **Repair** in the app is the fallback. The session entry and `/etc` config survive the update |
 | Session entry missing after an update | it was installed to `/usr/share/wayland-sessions` (old versions) | Re-run `install.sh --repair`; the entry now lives in `/var/lib/axyl-deck/share/wayland-sessions` |
 | `steamosctl` does not list the session | `steamos-manager` scans only `XDG_DATA_DIRS`, not `~/.local/share` | Keep `/etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf`; re-run `install.sh --repair`, then log in again |

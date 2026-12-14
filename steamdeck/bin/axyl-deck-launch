@@ -72,7 +72,8 @@ collect_missing() {
 
     local name path entry
     for name in axyl-switch axyl-powerd axyl-deck-input axyl-hyprland-session \
-                axyl-osk axyl-deck axyl-deck-launch axyl-wifi; do
+                axyl-osk axyl-deck axyl-deck-launch axyl-wifi \
+                axyl-deck-steam axyl-deck-steam-library; do
         [[ -x "$LOCAL_BIN/$name" ]] || MISSING+=("$LOCAL_BIN/$name")
     done
 
@@ -108,6 +109,16 @@ collect_missing() {
             MISSING+=("$entry (not using axyl-deck-launch)")
         fi
     done
+
+    # The Steam library entry is user state, so it needs a user-only repair.
+    # Exit 3 means Steam is running and has not written shortcuts.vdf yet:
+    # adding it on that guess would duplicate the entry in the library.
+    if [[ -x "$LOCAL_BIN/axyl-deck-steam-library" ]]; then
+        local library_rc=0
+        "$LOCAL_BIN/axyl-deck-steam-library" status >/dev/null 2>&1 \
+            || library_rc=$?
+        ((library_rc == 1)) && MISSING+=("Steam library entry (Axyl Deck)")
+    fi
 
     # A SteamOS update rewrites /usr and wipes pacman's local database, so a
     # missing binary here means the packages must be reinstalled, not just the

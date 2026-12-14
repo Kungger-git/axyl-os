@@ -425,6 +425,7 @@ remove_legacy_entries() {
     for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk \
                 axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi \
                 axyl-deck-gesture axyl-deck-gesture-watch \
+                axyl-deck-steam axyl-deck-steam-library \
                 axyl-deck-gesture-plugins; do
         link="/usr/local/bin/$name"
         [[ -L "$link" ]] || continue
@@ -438,6 +439,11 @@ install_system() {
     local rendered
     remove_legacy_entries
     as_root install -d -m755 "$SESSION_DIR"
+    # The root phase creates this for the package cache, and the user phase
+    # writes the Steam artwork into it; without the ownership fix the artwork
+    # step would fail on a root-owned directory.
+    as_root install -d -o "$TARGET_USER" -g "$TARGET_GROUP" -m755 \
+        "$TARGET_HOME/.local/share/axyl-deck"
     rendered="$(mktemp)"
     # SDDM does not expand $HOME in Exec, so render the absolute path.
     sed "s|^Exec=.*|Exec=$TARGET_HOME/.local/bin/axyl-hyprland-session|" \
@@ -466,9 +472,12 @@ backup_user() {
         .local/bin/axyl-hyprland-session .local/bin/screenshot \
         .local/bin/start-audio.sh .local/bin/waybar-battery \
         .local/bin/hypr-effects .local/bin/timer \
+        .local/bin/axyl-deck-steam .local/bin/axyl-deck-steam-library \
+        .local/share/axyl-deck/grid \
         .local/share/squeekboard/keyboards \
         "Desktop/Axyl Deck.desktop" \
         .local/share/applications/axyl-switch.desktop \
+        .local/share/applications/axyl-deck-steam.desktop \
         .local/share/icons/hicolor/scalable/apps/axyl-deck.svg; do
         [[ -e "$TARGET_HOME/$rel" ]] && paths+=("$rel")
     done
@@ -544,6 +553,37 @@ install_desktop_entry() {
     fi
 }
 
+install_steam_shortcut() {
+    # The Steam library entry that hands Game Mode to this session. Steam is
+    # normally running in Desktop Mode, so the helper hands the entry to the
+    # running client through Valve's own steam://addnonsteamgame URL; with
+    # Steam closed it rewrites shortcuts.vdf itself. Either way the entry is
+    # re-checked and re-added by every repair.
+    local art="$TARGET_HOME/.local/share/axyl-deck/grid"
+    local file helper rc=0
+    if ! install -d "$art" 2>/dev/null; then
+        warn "cannot write $art; the library entry will have no artwork"
+    fi
+    for file in "$SCRIPT_DIR"/system/grid/*.png; do
+        [[ -f "$file" ]] || continue
+        install -m644 "$file" "$art/$(basename "$file")" 2>/dev/null \
+            || warn "could not install $(basename "$file")"
+    done
+
+    helper="$TARGET_HOME/.local/bin/axyl-deck-steam-library"
+    if [[ ! -x "$helper" ]]; then
+        warn "the Steam library helper is missing; skipping the library entry"
+        return 0
+    fi
+    log "Adding Axyl Deck to the Steam library"
+    "$helper" add || rc=$?
+    case "$rc" in
+        0)  log "Axyl Deck is in the Steam library" ;;
+        3)  log "Steam is running; the library entry was handed to Steam" ;;
+        *)  warn "could not add the Steam library entry; see $STATE/steam.log" ;;
+    esac
+}
+
 render_theme() {
     local render="$TARGET_HOME/.config/theme/render.py"
     [[ -x "$render" ]] || return 0
@@ -584,6 +624,9 @@ validate() {
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-input" ]] || missing+=("axyl-deck-input")
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-launch" ]] || missing+=("axyl-deck-launch")
     [[ -x "$TARGET_HOME/.local/bin/axyl-wifi" ]] || missing+=("axyl-wifi")
+    [[ -x "$TARGET_HOME/.local/bin/axyl-deck-steam" ]] || missing+=("axyl-deck-steam")
+    [[ -x "$TARGET_HOME/.local/bin/axyl-deck-steam-library" ]] \
+        || missing+=("axyl-deck-steam-library")
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-gesture" ]] || missing+=("axyl-deck-gesture")
     [[ -x "$TARGET_HOME/.local/bin/axyl-deck-gesture-watch" ]] \
         || missing+=("axyl-deck-gesture-watch")
@@ -611,6 +654,16 @@ validate() {
         warn "A reboot or 'sudo systemctl restart sddm' may be required."
     fi
 
+    # Only a warning: Game Mode is still reachable from the app and the Power
+    # menu, and the entry is re-added on the next repair.
+    if [[ -x "$TARGET_HOME/.local/bin/axyl-deck-steam-library" ]]; then
+        local library_rc=0
+        "$TARGET_HOME/.local/bin/axyl-deck-steam-library" status >/dev/null 2>&1 \
+            || library_rc=$?
+        ((library_rc == 1)) \
+            && warn "the Axyl Deck Steam library entry is missing; a repair adds it"
+    fi
+
     if ((${#missing[@]})); then
         warn "missing after install: ${missing[*]}"
         return 1
@@ -624,6 +677,7 @@ user_phase() {
     copy_configs
     install_keyboard_layout
     install_desktop_entry
+    install_steam_shortcut
     render_theme
     stage_tree
     log "Setup complete"

@@ -30,6 +30,10 @@ pill and physical control does, with diagrams.
 - Registers **Axyl Deck**, a GTK3 app (also on the desktop and in Rofi) that
   switches sessions, opens Steam Big Picture, opens a terminal, toggles the
   on-screen keyboard, and exposes the Deck hardware controls.
+- Adds **Axyl Deck to the Steam library**, so the desktop is one tap away in
+  Game Mode: selecting it hands the session over through `steamosctl`. The entry
+  is verified and put back by every repair, and it carries Game Mode capsule
+  artwork.
 - Runs the desktop icon through **`axyl-deck-launch`**, which verifies every
   installed file on each launch and automatically re-runs the repair (asking
   for administrator approval once) when a SteamOS update removed `/usr`.
@@ -223,6 +227,41 @@ Game Mode.
 On first login the session renders the palette, starts Waybar, Mako, the
 clipboard watcher, the polkit agent, the power-key daemon, the controller bridge
 and **Steam in silent mode**.
+
+---
+
+## Launch from Game Mode
+
+The installer puts **Axyl Deck** in the Steam library. In Game Mode open the
+library, pick **Axyl Deck** and the Deck switches into the Hyprland desktop the
+same way **Switch to Desktop** does. Nothing else about Game Mode changes, and
+the entry also works from Big Picture inside the desktop (it just closes Steam
+and leaves you on the desktop).
+
+| Piece | What it does |
+|---|---|
+| `~/.local/share/applications/axyl-deck-steam.desktop` | `NoDisplay` launcher that Steam registers; never in the app menu |
+| `~/.local/bin/axyl-deck-steam` | Game Mode entry point: cleans Steam's environment, runs `axyl-switch hyprland --from-steam` |
+| `~/.local/bin/axyl-deck-steam-library` | `add` / `remove` / `status` for the library entry and its artwork |
+
+The entry is added through Valve's own `steam://addnonsteamgame` URL while Steam
+is running (no restart, the library updates immediately) and by rewriting
+`shortcuts.vdf` when it is not. `shortcuts.vdf` is never edited underneath a
+running Steam: Steam keeps it in memory and would overwrite the change. Steam
+picks the entry's id when it adds it itself; `steam-appid` records that id so the
+capsule art follows it (a with-Steam-closed add uses the deterministic id).
+
+```bash
+axyl-deck-steam-library status    # exit 0 in the library, 1 missing, 3 can't tell (Steam running)
+axyl-deck-steam-library add       # put it back (repairs do this for you)
+axyl-deck-steam-library remove    # remove only this entry, keep the others
+axyl-switch hyprland --from-steam --dry-run   # what the Game Mode tap runs
+```
+
+Every repair re-checks the entry, so deleting it in Steam is undone by the next
+repair, `axyl-deck-launch` or install. `remove` refuses while Steam is running
+(it prints the Steam UI path instead), never touches any other shortcut, and
+verifies that the file can be reproduced byte for byte before writing it.
 
 ---
 
@@ -566,8 +605,11 @@ On the LCD Deck only TDP, CPU governor and fan control are exposed through
   ./uninstall.sh --purge      # also remove the user config
   ```
 
-  The uninstaller stops `axyl-powerd` before removing its files. Backups under
-  `~/.local/state/axyl-deck/backup-*` are never deleted.
+  The uninstaller stops `axyl-powerd` before removing its files and takes the
+  **Axyl Deck** entry back out of the Steam library. With Steam running it cannot
+  write `shortcuts.vdf`, so it prints the Steam UI path instead
+  (Library → Axyl Deck → Manage → Remove non-Steam game). Backups under
+  `~/.local/state/axyl-deck/backup-*` and `steam-backup-*` are never deleted.
 
 ---
 
@@ -578,6 +620,8 @@ steamdeck/
   install.sh                          package + session + user install
   uninstall.sh                        reversible removal
   bin/axyl-switch                     GTK3 app and session-switch CLI
+  bin/axyl-deck-steam                 Game Mode entry point for the Steam shortcut
+  bin/axyl-deck-steam-library         add/remove/status for the Steam library entry
   bin/axyl-deck-launch                desktop icon: verify, auto-repair, open app
   bin/axyl-hyprland-session           SDDM session wrapper and environment
   bin/axyl-deck                       TDP/governor/fan/brightness/volume CLI
@@ -598,6 +642,8 @@ steamdeck/
   system/wayland-sessions/axyl-hyprland.desktop
   system/applications/axyl-switch.desktop
   system/axyl-deck.svg
+  system/grid/axyl-deck.png          Steam header art (460x215)
+  system/grid/axyl-deckp.png         Steam Game Mode capsule (600x900)
   share/squeekboard/us.yaml           vendored layout for squeekboard
 ```
 
@@ -616,6 +662,9 @@ Runtime state lives in `~/.local/state/axyl-deck/`:
 | `fullscreen` | present while a fullscreen window is focused; the config registers no gesture binds then |
 | `gestures.log` | gesture actions, skipped gestures and drag-to-edge moves |
 | `rotate.log` | orientation changes, applied transforms and rotation-lock toggles |
+| `steam.log` | Game Mode launches and Steam library changes |
+| `steam-appid` | the library id Steam assigned to the Axyl Deck entry |
+| `steam-backup-*-shortcuts.vdf` | the five most recent `shortcuts.vdf` backups |
 | `gesture-build.log` | latest `axyl-deck-gesture-plugins` build output |
 | `launcher.log` | desktop-icon checks and repairs |
 | `packages-before.txt` | package set at install time |

@@ -1,10 +1,25 @@
 # Axyl Deck — visual guide
 
 A picture-first guide to the buttons you tap on the Deck and what they do.
-Everything here runs inside the **Axyl Hyprland** session; nothing changes Game
-Mode or KDE.
+Everything here runs inside the **Axyl Hyprland** session, reached either from
+the **Axyl Deck** tile in the Steam library or from the app; nothing changes
+Game Mode or KDE.
 
 ![The Axyl Deck app](assets/axyl-deck-app.svg)
+
+---
+
+## 0. From Game Mode
+
+**Library → Axyl Deck → Play.** The tile uses the Axyl capsule art and switches
+to the Hyprland desktop the same way **Switch to Desktop** does. It is added at
+install time and put back by every repair.
+
+| Where | How |
+|---|---|
+| Game Mode | Library, then the **Axyl Deck** tile |
+| Big Picture inside the desktop | Same tile; it closes Steam and leaves you on the desktop |
+| Terminal | `axyl-deck-steam-library status` (0 = present, 1 = missing, 3 = Steam running) |
 
 ---
 
@@ -80,7 +95,8 @@ bottom).
 ![Session flow](assets/session-flow.svg)
 
 - **Game Mode is the default.** `DefaultLoginMode` is never changed.
-- **Switch to Hyprland:** app button, or `axyl-switch hyprland`.
+- **Switch to Hyprland:** the **Axyl Deck** tile in the Steam library, the app
+  button, or `axyl-switch hyprland`.
 - **Return to Game Mode:** app button, `axyl-switch game`, `SUPER + SHIFT + Escape`,
   or a reboot.
 - **KDE** stays available through **Return to KDE Desktop** (or `axyl-switch kde`).
@@ -191,6 +207,9 @@ Mode and KDE are untouched. Its log is
 ---
 
 ## 7. Quick answers
+
+- **Where is the Game Mode entry?** Steam → Library → **Axyl Deck**. If it is
+  gone, **Setup / Repair** (or the next boot repair) puts it back.
 
 | I want to… | Do this |
 |---|---|

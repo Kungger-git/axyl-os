@@ -53,6 +53,24 @@ if command -v pkill >/dev/null 2>&1; then
     done
 fi
 
+echo "==> Removing the Axyl Deck Steam library entry"
+library="$TARGET_HOME/.local/bin/axyl-deck-steam-library"
+if [[ -x "$library" ]]; then
+    # The helper refuses to write another user's Steam profile, so a root
+    # uninstall hands the removal to the desktop user.
+    rc=0
+    if [[ $EUID -eq 0 ]]; then
+        runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" \
+            "$library" remove || rc=$?
+    else
+        "$library" remove || rc=$?
+    fi
+    if ((rc != 0)); then
+        echo "warning: the Steam library entry was kept; close Steam and run" >&2
+        echo "         '$library remove'" >&2
+    fi
+fi
+
 echo "==> Removing the Axyl session entry and SDDM search path"
 as_root rm -f /usr/share/wayland-sessions/axyl-hyprland.desktop
 as_root rm -f /var/lib/axyl-deck/share/wayland-sessions/axyl-hyprland.desktop
@@ -65,7 +83,7 @@ as_root rm -f /etc/systemd/user/steamos-manager.service.d/50-axyl-deck.conf
 as_root rmdir /etc/systemd/user/steamos-manager.service.d 2>/dev/null || true
 
 # Older versions linked the commands into /usr/local/bin; clean those up too.
-for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi axyl-deck-gesture axyl-deck-gesture-watch axyl-deck-gesture-plugins; do
+for name in axyl-hyprland-session axyl-switch axyl-deck axyl-osk axyl-powerd axyl-deck-input axyl-deck-launch axyl-wifi axyl-deck-gesture axyl-deck-gesture-watch axyl-deck-steam axyl-deck-steam-library axyl-deck-gesture-plugins; do
     link="/usr/local/bin/$name"
     if [[ -L "$link" ]]; then
         target="$(readlink "$link")"
@@ -87,8 +105,10 @@ fi
 
 echo "==> Removing the desktop application files"
 rm -f "$TARGET_HOME/.local/share/applications/axyl-switch.desktop"
+rm -f "$TARGET_HOME/.local/share/applications/axyl-deck-steam.desktop"
 rm -f "$TARGET_HOME/Desktop/Axyl Deck.desktop"
 rm -f "$TARGET_HOME/.local/share/icons/hicolor/scalable/apps/axyl-deck.svg"
+rm -rf "$TARGET_HOME/.local/share/axyl-deck/grid"
 rm -rf "$STATE/tree"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -117,6 +137,8 @@ if [[ $PURGE -eq 1 ]]; then
           "$TARGET_HOME"/.local/bin/axyl-deck-gesture \
           "$TARGET_HOME"/.local/bin/axyl-deck-gesture-watch \
           "$TARGET_HOME"/.local/bin/axyl-deck-gesture-plugins \
+          "$TARGET_HOME"/.local/bin/axyl-deck-steam \
+          "$TARGET_HOME"/.local/bin/axyl-deck-steam-library \
           "$TARGET_HOME"/.local/bin/hymission-search-input \
           "$TARGET_HOME"/.local/bin/axyl-hyprland-session \
           "$TARGET_HOME"/.local/bin/screenshot \
@@ -131,6 +153,7 @@ if [[ $PURGE -eq 1 ]]; then
           "$STATE"/gestures.log "$STATE"/gestures "$STATE"/gesture-sensitivity \
           "$STATE"/drag "$STATE"/fullscreen "$STATE"/gesture-watch.lock \
           "$STATE"/gesture-build.log \
+          "$STATE"/steam.log "$STATE"/steam-appid \
           "$STATE"/repair.log "$STATE"/packages-before.txt
 fi
 

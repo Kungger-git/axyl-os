@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""Axyl Deck -- keep "Axyl Deck" in the Steam library.
+
+    axyl-deck-steam-library add       add the entry (or put it back)
+    axyl-deck-steam-library remove    remove only the Axyl Deck entry
+    axyl-deck-steam-library status    report it; exit 0 when present
+
+The entry runs ~/.local/bin/axyl-deck-steam, which hands Game Mode to the Axyl
+Hyprland session. Steam keeps shortcuts.vdf in memory while it is running, so
+the file is only rewritten when Steam is closed; while Steam runs the entry is
+added through Valve's own steam://addnonsteamgame URL instead.
+
+Exit codes: 0 present/likely, 1 missing, 2 refused or failed, 3 unverified.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import time
+import urllib.parse
+import zlib
+from pathlib import Path
+
+HOME = Path.home()
+STATE = HOME / ".local/state/axyl-deck"
+LOG = STATE / "steam.log"
+APPID_STATE = STATE / "steam-appid"
+LAUNCHER = HOME / ".local/bin/axyl-deck-steam"
+DESKTOP_ENTRY = HOME / ".local/share/applications/axyl-deck-steam.desktop"
+ART_DIR = HOME / ".local/share/axyl-deck/grid"
+GRID_DIR = HOME / ".local/share/Steam/userdata"
+ENTRY_NAME = "Axyl Deck"
+EXE_NAME = "axyl-deck-steam"
+# Valve's own SteamOS helper creates this before firing the URL.
+URL_SENTINEL = Path("/tmp/addnonsteamgamefile")
+
+OBJ, STRING, INT32, FLOAT32, POINTER, COLOR = range(6)
+UINT64, END = 0x07, 0x08
+_FIXED_SIZE = {INT32: 4, FLOAT32: 4, POINTER: 4, COLOR: 4, UINT64: 8}
+
+
+class VdfError(RuntimeError):
+    pass
+
+
+def log(message: str) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a", encoding="utf-8") as handle:
+        handle.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+
+
+def have(binary: str) -> bool:
+    return shutil.which(binary) is not None
+
+
+def steam_running() -> bool:
+    return have("pgrep") and subprocess.run(
+        ["pgrep", "-x", "steam"], stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
+# --------------------------------------------------------------- binary vdf ---
+def _cstring(buf: bytes, pos: int) -> tuple[str, int]:
+    end = buf.find(b"\0", pos)
+    if end < 0:
+        raise VdfError("unterminated string at offset %d" % pos)
+    return buf[pos:end].decode("utf-8", "surrogateescape"), end + 1
+
+
+def _encode_cstring(text: str) -> bytes:
+    return text.encode("utf-8", "surrogateescape") + b"\0"
+
+
+def _parse_object(buf: bytes, pos: int) -> tuple[list, int]:
+    key, pos = _cstring(buf, pos)
+    node: list = [key, []]
+    while True:
+        if pos >= len(buf):
+            raise VdfError("truncated file at offset %d" % pos)
+        kind = buf[pos]
+        if kind == END:
+            return node, pos + 1
+        if kind == OBJ:
+            child, pos = _parse_object(buf, pos + 1)
+            node[1].append([OBJ, child[0], child[1]])
+            continue
+        name, pos = _cstring(buf, pos + 1)
+        if kind == STRING:
+            value, pos = _cstring(buf, pos)
+        elif kind in _FIXED_SIZE:
+            size = _FIXED_SIZE[kind]
+            value = buf[pos:pos + size]
+            if len(value) != size:
+                raise VdfError("truncated value at offset %d" % pos)
+            pos += size
+        else:
+            # Never guess a payload length: a wrong guess corrupts the file.
+            raise VdfError("unsupported value type 0x%02x at offset %d"
+                           % (kind, pos - 1))
+        node[1].append([kind, name, value])
+
+
+def _dump_object(node: list) -> bytes:
+    out = bytearray(_encode_cstring(node[0]))
+    for kind, name, value in node[1]:
+        if kind == OBJ:
+            out.append(OBJ)
+            out += _dump_object([name, value])
+            continue
+        out.append(kind)
+        out += _encode_cstring(name)
+        out += _encode_cstring(value) if kind == STRING else value
+    out.append(END)
+    return bytes(out)
+
+
+def load_vdf(raw: bytes) -> tuple[list, bytes]:
+    if not raw or raw[0] != OBJ:
+        raise VdfError("not a binary VDF file")
+    node, pos = _parse_object(raw, 1)
+    return node, raw[pos:]
+
+
+def dump_vdf(node: list, tail: bytes) -> bytes:
+    return bytes([OBJ]) + _dump_object(node) + tail
+
+
+# ------------------------------------------------------------------ entries ---
+def fields(entry: list) -> dict:
+    return {name: value for kind, name, value in entry[2] if kind != OBJ}
+
+
+def exe_basename(text: str) -> str:
+    return os.path.basename(text.strip().strip('"').split()[0]) if text.strip() else ""
+
+
+def is_ours(entry: list) -> bool:
+    values = fields(entry)
+    if values.get("AppName") == ENTRY_NAME:
+        return True
+    return exe_basename(values.get("Exe", "")) == EXE_NAME
+
+
+def our_entries(node: list) -> list:
+    return [item for item in node[1] if item[0] == OBJ and is_ours(item)]
+
+
+def shortcut_appid(launcher: Path) -> int:
+    # Deterministic so a repair can put the same id (and its artwork) back.
+    crc = zlib.crc32(("Axyl Deck\0%s" % launcher).encode("utf-8")) | 0x80000000
+    return crc - 0x100000000 if crc >= 0x80000000 else crc
+
+
+def shortcut_fields(launcher: Path, appid: int) -> list:
+    def int32(number: int) -> bytes:
+        return struct.pack("<i", number)
+
+    return [
+        [INT32, "appid", int32(appid)],
+        [STRING, "AppName", ENTRY_NAME],
+        [STRING, "Exe", str(launcher)],
+        [STRING, "StartDir", str(launcher.parent)],
+        [STRING, "icon", ""],
+        [STRING, "ShortcutPath", str(DESKTOP_ENTRY)],
+        [STRING, "LaunchOptions", ""],
+        [INT32, "IsHidden", int32(0)],
+        [INT32, "AllowDesktopConfig", int32(1)],
+        [INT32, "AllowOverlay", int32(1)],
+        [INT32, "OpenVR", int32(0)],
+        [INT32, "Devkit", int32(0)],
+        [STRING, "DevkitGameID", ""],
+        [INT32, "DevkitOverrideAppID", int32(0)],
+        [INT32, "LastPlayTime", int32(0)],
+        [STRING, "FlatpakAppID", ""],
+        [STRING, "sortas", ""],
+        [OBJ, "tags", []],
+    ]
+
+
+def set_string(entry: list, name: str, text: str) -> bool:
+    for value in entry[2]:
+        if value[0] == STRING and value[1] == name:
+            if value[2] == text:
+                return False
+            value[2] = text
+            return True
+    entry[2].append([STRING, name, text])
+    return True
+
+
+def set_int32(entry: list, name: str, number: int) -> bool:
+    payload = struct.pack("<i", number)
+    for value in entry[2]:
+        if value[0] == INT32 and value[1] == name:
+            if value[2] == payload:
+                return False
+            value[2] = payload
+            return True
+    entry[2].append([INT32, name, payload])
+    return True
+
+
+def launcher_matches(text: str, launcher: Path) -> bool:
+    stripped = (text or "").strip().strip('"').strip()
+    if not stripped:
+        return False
+    candidates = {stripped, stripped.split()[0].strip('"')}
+    wanted = os.path.realpath(str(launcher))
+    for candidate in candidates:
+        if not os.path.isabs(candidate):
+            if os.path.basename(candidate) == launcher.name:
+                return True
+        elif os.path.realpath(candidate) == wanted:
+            return True
+    return False
+
+
+def upsert(node: list, launcher: Path, appid: int) -> bool:
+    """Keep exactly one entry that points at the launcher.
+
+    Only the fields the shortcut depends on are touched. Steam Input, the
+    overlay toggle, launch options, playtime and the appid stay as the user
+    left them, and with Steam's own id the artwork keeps resolving.
+    """
+    entries = [item for item in node[1] if item[0] == OBJ]
+    ours = [item for item in entries if is_ours(item)]
+    if not ours:
+        node[1].append([OBJ, str(len(entries)), shortcut_fields(launcher, appid)])
+        return True
+
+    entry = ours[0]
+    changed = False
+    if len(ours) > 1:
+        node[1][:] = [item for item in node[1]
+                      if item is entry or not (item[0] == OBJ and is_ours(item))]
+        changed = True
+    values = fields(entry)
+    if values.get("AppName") != ENTRY_NAME:
+        changed |= set_string(entry, "AppName", ENTRY_NAME)
+    if not launcher_matches(values.get("Exe", ""), launcher):
+        changed |= set_string(entry, "Exe", str(launcher))
+    if not values.get("StartDir"):
+        changed |= set_string(entry, "StartDir", str(launcher.parent))
+    if stored_appid(entry) is None:
+        changed |= set_int32(entry, "appid", appid)
+    if changed:
+        renumber(node)
+    return changed
+
+
+def stored_appid(entry: list) -> int | None:
+    value = fields(entry).get("appid")
+    if isinstance(value, bytes) and len(value) == 4:
+        return struct.unpack("<i", value)[0]
+    return None
+
+
+def entry_appid(node: list) -> int | None:
+    found = our_entries(node)
+    return stored_appid(found[0]) if found else None
+
+
+def renumber(node: list) -> None:
+    for index, item in enumerate(
+            item for item in node[1] if item[0] == OBJ):
+        item[1] = str(index)
+
+
+# ------------------------------------------------------------------- profile ---
+def steam_dir() -> Path | None:
+    for candidate in (HOME / ".local/share/Steam", HOME / ".steam/steam"):
+        if (candidate / "userdata").is_dir():
+            return candidate.resolve()
+    return None
+
+
+def account_ids(steam: Path) -> list[str]:
+    loginusers = steam / "config/loginusers.vdf"
+    text = loginusers.read_text(errors="replace") if loginusers.is_file() else ""
+    ordered = []
+    for line in text.splitlines():
+        match = line.strip()
+        if not match.startswith('"') or match.startswith('"users"'):
+            continue
+        token = match.strip('"')
+        if token.isdigit() and len(token) == 17:
+            ordered.append(str(int(token) - 76561197960265728))
+    found = [entry.name for entry in (steam / "userdata").iterdir()
+             if entry.is_dir() and entry.name.isdigit()]
+    return list(dict.fromkeys(ordered + sorted(found)))
+
+
+def profiles(explicit: Path | None = None) -> list[Path]:
+    if explicit is not None:
+        return [explicit]
+    steam = steam_dir()
+    if steam is None:
+        return []
+    cache = steam / "userdata"
+    return [cache / uid / "config/shortcuts.vdf" for uid in account_ids(steam)]
+
+
+def read_profile(path: Path) -> tuple[list, bytes]:
+    if not path.is_file() or path.stat().st_size == 0:
+        return ["shortcuts", []], b"\x08"
+    raw = path.read_bytes()
+    node, tail = load_vdf(raw)
+    if dump_vdf(node, tail) != raw:
+        raise VdfError("this shortcuts.vdf cannot be reproduced byte for byte")
+    return node, tail
+
+
+def backup(path: Path) -> Path | None:
+    if not path.is_file():
+        return None
+    STATE.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    target = STATE / ("steam-backup-%s-shortcuts.vdf" % stamp)
+    shutil.copy2(path, target)
+    old = sorted(STATE.glob("steam-backup-*-shortcuts.vdf"))[:-5]
+    for stale in old:
+        stale.unlink(missing_ok=True)
+    return target
+
+
+def write_profile(path: Path, node: list, tail: bytes) -> None:
+    if path.is_symlink():
+        raise VdfError("refusing to replace the symlink %s" % path)
+    data = dump_vdf(node, tail)
+    backup(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    temp = path.with_name(".%s.axyl.tmp" % path.name)
+    temp.unlink(missing_ok=True)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temp, mode)
+        check, check_tail = load_vdf(temp.read_bytes())
+        if dump_vdf(check, check_tail) != data:
+            raise VdfError("the rewritten shortcuts.vdf did not verify")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+# -------------------------------------------------------------------- artwork ---
+def art_files(appid: int) -> list[tuple[Path, Path]]:
+    grid = GRID_DIR
+    steam = steam_dir()
+    if steam is not None:
+        ids = account_ids(steam)
+        grid = steam / "userdata" / ids[0] / "config/grid" if ids else grid
+    # <id>.png is the 460x215 header, <id>p.png the 600x900 Game Mode capsule.
+    pairs = []
+    for suffix in ("", "p"):
+        source = ART_DIR / ("axyl-deck%s.png" % suffix)
+        pairs.append((source, grid / ("%d%s.png" % (appid & 0xFFFFFFFF, suffix))))
+    return pairs
+
+
+def ensure_art(appid: int, dry_run: bool) -> None:
+    for source, target in art_files(appid):
+        if not source.is_file():
+            continue
+        # Never invent a userdata tree: only paint inside a real Steam profile.
+        if not target.parent.parent.is_dir():
+            continue
+        if target.is_file() and target.read_bytes() == source.read_bytes():
+            continue
+        if dry_run:
+            print("would install %s" % target)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+
+def remove_art(appid: int) -> None:
+    for _source, target in art_files(appid):
+        target.unlink(missing_ok=True)
+
+
+def remembered_appid() -> int | None:
+    """The library id of the entry we painted last, so re-adding with a new
+    id does not leave the old capsule behind."""
+    try:
+        return int(APPID_STATE.read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def remember_appid(appid: int) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    APPID_STATE.write_text("%d\n" % (appid & 0xFFFFFFFF))
+
+
+def forget_old_art(appid: int) -> None:
+    previous = remembered_appid()
+    if previous is not None and previous != (appid & 0xFFFFFFFF):
+        remove_art(previous)
+
+
+# ------------------------------------------------------------------- actions ---
+def write_desktop_entry() -> None:
+    text = """[Desktop Entry]
+Type=Application
+Name=Axyl Deck
+GenericName=Desktop Session
+Comment=Switch to the Axyl Hyprland desktop
+Exec=%s
+Icon=axyl-deck
+Terminal=false
+NoDisplay=true
+Categories=System;
+""" % LAUNCHER
+    if DESKTOP_ENTRY.is_file() and DESKTOP_ENTRY.read_text() == text:
+        return
+    DESKTOP_ENTRY.parent.mkdir(parents=True, exist_ok=True)
+    DESKTOP_ENTRY.write_text(text)
+    DESKTOP_ENTRY.chmod(0o644)
+
+
+def add_through_steam() -> bool:
+    """Ask the running Steam client to add the entry; no file is touched."""
+    url = "steam://addnonsteamgame/" + urllib.parse.quote(str(DESKTOP_ENTRY), safe="")
+    try:
+        URL_SENTINEL.touch(exist_ok=True)
+    except OSError:
+        pass
+    log("asking Steam to add the library entry: %s" % url)
+    try:
+        result = subprocess.run(["steam", url], capture_output=True, text=True,
+                                timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log("steam url failed: %s" % exc)
+        return False
+    if result.returncode != 0:
+        log("steam url exit %s: %s"
+            % (result.returncode, (result.stderr or "").strip()[:300]))
+    return True
+
+
+def wait_for_profile(path: Path, timeout: float = 10.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            node, _tail = read_profile(path)
+        except (OSError, VdfError):
+            return False
+        if our_entries(node):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def add(explicit: Path | None, dry_run: bool, offline: bool) -> int:
+    if not LAUNCHER.is_file():
+        print("error: %s is missing; run the installer again" % LAUNCHER,
+              file=sys.stderr)
+        return 2
+    paths = profiles(explicit)
+    if not paths:
+        print("error: no Steam userdata directory found", file=sys.stderr)
+        return 2
+
+    if dry_run:
+        for path in paths:
+            node, _tail = read_profile(path)
+            print("%s: %s" % (path, "present" if our_entries(node) else "missing"))
+        ensure_art(shortcut_appid(LAUNCHER), True)
+        return 0
+
+    write_desktop_entry()
+    appid = shortcut_appid(LAUNCHER)
+
+    if explicit is None and not offline and steam_running():
+        present = []
+        for path in paths:
+            node, _tail = read_profile(path)
+            stored = entry_appid(node)
+            if stored is not None:
+                present.append((path, stored))
+        if present:
+            for _path, stored in present:
+                ensure_art(stored, False)
+                remember_appid(stored)
+            print("Axyl Deck is already in the Steam library.")
+            return 0
+        if not add_through_steam():
+            return 2
+        for path in paths:
+            if wait_for_profile(path, timeout=15.0):
+                stored = entry_appid(read_profile(path)[0])
+                if stored is not None:
+                    forget_old_art(stored)
+                    ensure_art(stored, False)
+                    remember_appid(stored)
+                print("Axyl Deck is in the Steam library (Steam is running).")
+                return 0
+        # Steam has the entry in memory but does not always flush the file
+        # before it exits; the next repair with Steam closed verifies it.
+        print("Axyl Deck was handed to the running Steam client.")
+        return 3
+
+    changed_any = False
+    for path in paths:
+        node, tail = read_profile(path)
+        if not upsert(node, LAUNCHER, appid):
+            continue
+        changed_any = True
+        write_profile(path, node, tail)
+        log("library entry written to %s" % path)
+        print("Axyl Deck added to %s" % path)
+
+    painted = False
+    for path in paths:
+        node, _tail = read_profile(path)
+        stored = entry_appid(node)
+        if stored is None:
+            continue
+        painted = True
+        forget_old_art(stored)
+        ensure_art(stored, False)
+        remember_appid(stored)
+    if not painted:
+        return 1
+    if not changed_any:
+        print("Axyl Deck is already in the Steam library.")
+    return 0
+
+
+def remove(explicit: Path | None, dry_run: bool) -> int:
+    paths = profiles(explicit)
+    if not paths:
+        print("error: no Steam userdata directory found", file=sys.stderr)
+        return 2
+    if explicit is None and steam_running():
+        print("Steam is running; it would rewrite shortcuts.vdf afterwards.",
+              file=sys.stderr)
+        print("Remove 'Axyl Deck' in Steam: Library -> Axyl Deck -> Manage -> "
+              "Remove non-Steam game,", file=sys.stderr)
+        print("or close Steam and run this command again.", file=sys.stderr)
+        return 2
+
+    removed = 0
+    for path in paths:
+        node, tail = read_profile(path)
+        targets = our_entries(node)
+        if not targets:
+            continue
+        appid = stored_appid(targets[0])
+        if dry_run:
+            print("would remove the entry from %s" % path)
+            removed += 1
+            continue
+        node[1][:] = [item for item in node[1]
+                      if not (item[0] == OBJ and is_ours(item))]
+        renumber(node)
+        write_profile(path, node, tail)
+        if appid is not None:
+            remove_art(appid)
+        log("library entry removed from %s" % path)
+        print("Axyl Deck removed from %s" % path)
+        removed += 1
+    if dry_run:
+        return 0
+    previous = remembered_appid()
+    if previous is not None:
+        remove_art(previous)
+        APPID_STATE.unlink(missing_ok=True)
+    if not removed:
+        print("Axyl Deck is not in the Steam library.")
+        return 0
+    return 0
+
+
+def status(explicit: Path | None) -> int:
+    paths = profiles(explicit)
+    if not paths:
+        print("no Steam userdata directory found")
+        return 1
+    found = False
+    for path in paths:
+        try:
+            node, _tail = read_profile(path)
+        except (OSError, VdfError) as exc:
+            print("%s: unreadable (%s)" % (path, exc))
+            return 1
+        entries = our_entries(node)
+        if entries:
+            stored = fields(entries[0]).get("appid")
+            appid = struct.unpack("<i", stored)[0] if isinstance(stored, bytes) else 0
+            print("%s: present (appid %d)" % (path, appid & 0xFFFFFFFF))
+            found = True
+        else:
+            print("%s: missing" % path)
+    if found:
+        return 0
+    if explicit is None and steam_running():
+        print("Steam is running; the library entry cannot be checked until it "
+              "writes shortcuts.vdf")
+        return 3
+    return 1
+
+
+def main(argv: list[str]) -> int:
+    command = "status"
+    explicit: Path | None = None
+    dry_run = False
+    offline = False
+    args = list(argv)
+    if args and not args[0].startswith("-"):
+        command = args.pop(0)
+    while args:
+        option = args.pop(0)
+        if option in ("--shortcuts",):
+            value = args.pop(0) if args else ""
+            explicit = Path(value).expanduser()
+        elif option == "--dry-run":
+            dry_run = True
+        elif option == "--offline":
+            offline = True
+        elif option in ("-h", "--help", "help"):
+            print(__doc__.strip())
+            return 0
+        else:
+            print("unknown option: %s" % option, file=sys.stderr)
+            return 2
+
+    if os.geteuid() == 0 and explicit is None:
+        print("error: run this as the desktop user, not as root", file=sys.stderr)
+        return 2
+    if command == "add":
+        return add(explicit, dry_run, offline)
+    if command == "remove":
+        return remove(explicit, dry_run)
+    if command == "status":
+        return status(explicit)
+    print("unknown command: %s (try --help)" % command, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except VdfError as error:
+        print("error: %s" % error, file=sys.stderr)
+        sys.exit(2)

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Axyl Deck -- Game Mode entry point for the Steam library shortcut.
+#
+# Steam launches this from Gamescope when "Axyl Deck" is selected in the
+# library. It hands the session switch to axyl-switch and reports nothing to
+# Steam, because the process ends before Steam can print a failure anyway; the
+# log is ~/.local/state/axyl-deck/steam.log.
+set -euo pipefail
+
+TARGET_HOME="${HOME:-$(getent passwd "$(id -u)" | cut -d: -f6)}"
+STATE="$TARGET_HOME/.local/state/axyl-deck"
+LOG="$STATE/steam.log"
+mkdir -p "$STATE"
+
+# Steam exports its runtime to children. The switch must run with the user's
+# own environment: the Steam runtime's libraries and Python paths break
+# steamosctl and the GTK imports of axyl-switch.
+app_id="${SteamAppId:-none}"
+desktop="${XDG_CURRENT_DESKTOP:-unknown}"
+unset LD_PRELOAD LD_LIBRARY_PATH SteamAppId SteamGameId SteamOverlayGameId \
+    SteamClientLaunch PYTHONHOME PYTHONPATH STEAM_RUNTIME
+
+export PATH="$TARGET_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+printf '%s Game Mode launch (appid=%s, desktop=%s)\n' \
+    "$(date '+%Y-%m-%d %H:%M:%S')" "$app_id" "$desktop" >>"$LOG"
+
+switch="$TARGET_HOME/.local/bin/axyl-switch"
+if [[ ! -x "$switch" ]]; then
+    switch="$(command -v axyl-switch || true)"
+fi
+if [[ -z "$switch" ]]; then
+    printf 'error: axyl-switch is missing\n' >>"$LOG"
+    exit 1
+fi
+
+# Stay in the foreground so the D-Bus request reaches steamos-manager before
+# the gamescope session is torn down. Steam sees the shortcut exit immediately
+# afterwards, which is what the switch expects. Any arguments are forwarded to
+# axyl-switch so the entry point can be tested without leaving the session:
+#   axyl-deck-steam hyprland --from-steam --dry-run
+if (($#)); then
+    args=("$@")
+else
+    args=(hyprland --from-steam)
+fi
+
+status=0
+timeout 90 "$switch" "${args[@]}" >>"$LOG" 2>&1 || status=$?
+printf 'switch finished with %d\n' "$status" >>"$LOG"
+exit 0

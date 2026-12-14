@@ -115,7 +115,8 @@ it installs the Hyprland stack from the SteamOS repos, registers the
 `/var/lib/axyl-deck/share/wayland-sessions` (so a SteamOS update cannot delete
 it), and installs the **Axyl Deck** app
 (`axyl-switch`), the hardware CLI (`axyl-deck`) and the on-screen keyboard
-toggle (`axyl-osk`).
+toggle (`axyl-osk`). It also adds **Axyl Deck** to the Steam library, so Game
+Mode can start the desktop straight from the library tile.
 
 ```bash
 cd steamdeck
