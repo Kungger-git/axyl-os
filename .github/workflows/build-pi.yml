@@ -40,8 +40,8 @@ jobs:
   build:
     name: axyl-pi (aarch64)
     # The image is assembled natively: pacstrap cannot cross-install aarch64
-    # from an x86_64 host without qemu-user, which is far too slow for a full
-    # desktop package set.
+    # from an x86_64 host without qemu-user, which is far too slow for the
+    # package set.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
     env:
@@ -128,8 +128,7 @@ jobs:
 
           # The firmware partition must carry the whole stock boot chain.
           for f in config.txt cmdline.txt Image initramfs-linux.img \
-                   start4.elf fixup4.dat overlays/vc4-kms-v3d.dtbo \
-                   overlays/axyl-waveshare35.dtbo \
+                   start4.elf fixup4.dat overlays/axyl-waveshare35.dtbo \
                    bcm2711-rpi-4-b.dtb bcm2712-rpi-5-b.dtb; do
             mtype -i "$boot_fat" "::/$f" >/dev/null \
               || { echo "missing /$f on the boot partition"; exit 1; }
@@ -149,8 +148,7 @@ jobs:
           root=/mnt/axyl-root
           grep -q '^IMAGE_ID=axyl-pi$' "$root/etc/os-release" \
             || { echo "os-release is not branded axyl-pi"; exit 1; }
-          for b in axyl-install axyl-setup axyl-seed axyl-game axyl-display-detect \
-                   start-hyprland-session chromium-wayland axyl-growroot \
+          for b in axyl-install axyl-setup axyl-seed axyl-growroot \
                    axyl-mirrorlist axyl-update; do
             [[ -x "$root/usr/local/bin/$b" ]] \
               || { echo "missing executable /usr/local/bin/$b"; exit 1; }
@@ -177,29 +175,27 @@ jobs:
           grep -qE '^NoUpgrade[[:space:]]*=[[:space:]]*etc/pacman\.d/mirrorlist$' \
             "$root/etc/pacman.conf" \
             || { echo "mirrorlist is not protected by NoUpgrade"; exit 1; }
-          [[ -f "$root/etc/systemd/system/axyl-display-detect.service" ]] \
-            || { echo "missing axyl-display-detect.service"; exit 1; }
+          [[ ! -e "$root/etc/systemd/system/axyl-display-detect.service" ]] \
+            || { echo "axyl-display-detect.service still present"; exit 1; }
+          [[ ! -e "$root/etc/greetd/config.toml" ]] \
+            || { echo "greetd config still present"; exit 1; }
+          for pkg in hyprland greetd chromium waybar pipewire; do
+            if compgen -G "$root/var/lib/pacman/local/$pkg-*" >/dev/null; then
+              echo "desktop package still installed: $pkg"
+              exit 1
+            fi
+          done
           [[ -L "$root/etc/systemd/system/getty.target.wants/getty@tty1.service" ]] \
             || { echo "getty@tty1 is not enabled"; exit 1; }
-          [[ -L "$root/etc/systemd/system/graphical.target.wants/axyl-display-detect.service" ]] \
-            || { echo "axyl-display-detect is not enabled"; exit 1; }
           [[ ! -e "$root/etc/systemd/system/display-manager.service" ]] \
-            || { echo "greetd is still enabled by default"; exit 1; }
-          grep -q '^\[initial_session\]' "$root/etc/greetd/config.toml" \
-            || { echo "greetd autologin missing"; exit 1; }
+            || { echo "a display manager is still enabled by default"; exit 1; }
+          [[ "$(readlink "$root/etc/systemd/system/default.target")" == "/usr/lib/systemd/system/multi-user.target" ]] \
+            || { echo "default target is not multi-user.target"; exit 1; }
           # Without an fstab entry /boot never mounts, so config.txt edits and
           # kernel upgrades land on the root filesystem instead of the firmware
           # partition.
           grep -qE '^PARTUUID=[0-9a-f-]+ /boot vfat ' "$root/etc/fstab" \
             || { echo "/etc/fstab does not mount the boot partition"; exit 1; }
-          if [[ ! -f "$root/home/axyl/.config/hypr/hyprland.lua" ]]; then
-            echo "hyprland.lua missing from the home directory"
-            ls -la "$root/etc/skel/.config/hypr" || true
-            ls -la "$root/home/axyl/.config/hypr" || true
-            exit 1
-          fi
-          [[ -f "$root/home/axyl/.config/theme/palette.json" ]] \
-            || { echo "palette.json missing from the skel"; exit 1; }
           # /boot is the FAT partition, not part of the root filesystem, so the
           # kernel and initramfs are checked through mtype above.
           sudo umount /mnt/axyl-root

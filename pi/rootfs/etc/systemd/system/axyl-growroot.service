@@ -2,7 +2,6 @@
 Description=Grow the Axyl root partition to fill the card
 ConditionPathExists=!/var/lib/axyl/grown
 After=local-fs.target
-Before=greetd.service
 
 [Service]
 Type=oneshot

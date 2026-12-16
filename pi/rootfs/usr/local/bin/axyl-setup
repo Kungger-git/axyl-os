@@ -5,11 +5,6 @@ if [[ $EUID -ne 0 ]]; then
     echo "Run as root: sudo axyl-setup" >&2
     exit 1
 fi
-REALUSER="${SUDO_USER:-}"
-if [[ -z "$REALUSER" || "$REALUSER" == "root" ]]; then
-    echo "Run with sudo from your normal user account." >&2
-    exit 1
-fi
 
 echo "==> Axyl Linux post-install setup (Raspberry Pi)"
 
@@ -26,25 +21,15 @@ wifi.powersave = 2
 EOF
 chmod 0644 /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf
 
-cat > /etc/greetd/config.toml <<'EOF'
-[terminal]
-vt = 7
-
-[default_session]
-command = "agreety --cmd /usr/local/bin/start-hyprland-session"
-user = "greeter"
-EOF
-
-for svc in NetworkManager getty@tty1 axyl-display-detect axyl-seed \
-           axyl-growroot bluetooth systemd-timesyncd fstrim.timer \
-           earlyoom.service sshd.service; do
+for svc in NetworkManager getty@tty1 axyl-seed axyl-growroot bluetooth \
+           systemd-timesyncd fstrim.timer earlyoom.service sshd.service; do
     if systemctl cat "$svc" &>/dev/null; then
         systemctl enable "$svc"
     fi
 done
-systemctl disable NetworkManager-wait-online.service greetd.service \
-    getty@tty2.service 2>/dev/null || true
-systemctl set-default graphical.target
+systemctl disable NetworkManager-wait-online.service getty@tty2.service \
+    2>/dev/null || true
+systemctl set-default multi-user.target
 
 if [[ -f /usr/local/share/axyl/axyl-waveshare35.dtbo ]]; then
     install -Dm644 /usr/local/share/axyl/axyl-waveshare35.dtbo \
@@ -54,11 +39,5 @@ elif [[ -f /boot/overlays/axyl-waveshare35.dtbo ]]; then
         /usr/local/share/axyl/axyl-waveshare35.dtbo
 fi
 
-sudo -u "$REALUSER" xdg-user-dirs-update
-if [[ -x "/home/$REALUSER/.config/theme/render.py" ]]; then
-    sudo -u "$REALUSER" env HOME="/home/$REALUSER" \
-        "/home/$REALUSER/.config/theme/render.py" || true
-fi
-
 echo ""
-echo "Setup complete. Reboot to start the Hyprland desktop."
+echo "Setup complete. Reboot to start the system."

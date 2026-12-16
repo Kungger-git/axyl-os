@@ -197,8 +197,6 @@ for f in Image initramfs-linux.img config.txt cmdline.txt start4.elf fixup4.dat 
          bcm2711-rpi-4-b.dtb; do
     [[ -e "$ROOT/boot/$f" ]] || die "Missing /boot/$f in the built image"
 done
-[[ -e "$ROOT/boot/overlays/vc4-kms-v3d.dtbo" ]] \
-    || die "Missing the vc4-kms-v3d overlay (raspberrypi-overlays)"
 [[ -e "$ROOT/boot/overlays/axyl-waveshare35.dtbo" ]] \
     || die "Missing the axyl-waveshare35 overlay"
 [[ -e "$ROOT/boot/bcm2712-rpi-5-b.dtb" ]] \

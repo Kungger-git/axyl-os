@@ -13,7 +13,6 @@ umask 022
 
 OS_LABEL="Arch Linux ARM / Raspberry Pi"
 PKG_LIST="/usr/local/share/axyl/packages.target"
-START_WRAPPER="/usr/local/bin/start-hyprland-session"
 CONFIG_TEMPLATE="/usr/local/share/axyl/config.txt"
 CMDLINE_TEMPLATE="/usr/local/share/axyl/cmdline.txt"
 OVERLAY_SOURCE="/usr/local/share/axyl/axyl-waveshare35.dtbo"
@@ -88,7 +87,6 @@ done
 
 [[ $EUID -eq 0 ]] || die "Run as root: sudo axyl-install"
 [[ -f "$PKG_LIST" ]] || die "Missing package manifest: $PKG_LIST"
-[[ -x "$START_WRAPPER" ]] || die "Missing session wrapper: $START_WRAPPER"
 [[ -f "$CONFIG_TEMPLATE" && -f "$CMDLINE_TEMPLATE" ]] \
     || die "Missing boot templates in /usr/local/share/axyl"
 # Older images only kept the overlay on /boot; accept that copy as a fallback.
@@ -96,15 +94,11 @@ done
     || OVERLAY_SOURCE="/boot/overlays/axyl-waveshare35.dtbo"
 # Validate the whole payload before the target disk is erased.
 for path in \
-    /usr/local/bin/chromium-wayland \
     /usr/local/bin/axyl-install \
     /usr/local/bin/axyl-setup \
-    /usr/local/bin/axyl-game \
     /usr/local/bin/axyl-mirrorlist \
     /usr/local/bin/axyl-update \
     /usr/local/bin/axyl-seed \
-    /usr/local/bin/axyl-display-detect \
-    /etc/systemd/system/axyl-display-detect.service \
     /etc/systemd/system/axyl-seed.service \
     "$OVERLAY_SOURCE" \
     /etc/axyl/variant \
@@ -115,12 +109,11 @@ for path in \
     /etc/mkinitcpio.conf \
     /etc/sysctl.d/99-zram.conf \
     /etc/systemd/zram-generator.conf \
-    /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf \
-    /etc/skel/.config/hypr/hyprland.lua; do
+    /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf; do
     [[ -e "$path" ]] || die "Missing required setup file: $path"
 done
 [[ "$TARGET_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "Invalid user name: $TARGET_USER"
-[[ "$TARGET_USER" != "root" ]] || die "Refusing to create the root account as the desktop user"
+[[ "$TARGET_USER" != "root" ]] || die "Refusing to create the root account as the login user"
 [[ "$TARGET_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] \
     || die "Invalid hostname: $TARGET_HOSTNAME"
 [[ -f "/usr/share/zoneinfo/$TARGET_TIMEZONE" ]] \
@@ -318,25 +311,15 @@ install_packages() {
 
 copy_payload() {
     info "Copying Axyl configuration..."
-    install -d /mnt/etc/skel /mnt/usr/local/bin /mnt/etc/axyl /mnt/etc/greetd
+    install -d /mnt/etc/skel /mnt/usr/local/bin /mnt/etc/axyl
     install -d /mnt/usr/local/share/axyl
     cp -a /etc/skel/. /mnt/etc/skel/
-    # Brave is x86_64-only; the Pi ships Chromium.
-    sed -i 's/brave-browser\.desktop/chromium.desktop/g' \
-        /mnt/etc/skel/.config/mimeapps.list 2>/dev/null || true
 
-    install -Dm755 "$START_WRAPPER" /mnt/usr/local/bin/start-hyprland-session
-    install -Dm755 /usr/local/bin/chromium-wayland /mnt/usr/local/bin/chromium-wayland
     install -Dm755 /usr/local/bin/axyl-install /mnt/usr/local/bin/axyl-install
     install -Dm755 /usr/local/bin/axyl-setup /mnt/usr/local/bin/axyl-setup
-    install -Dm755 /usr/local/bin/axyl-game /mnt/usr/local/bin/axyl-game
     install -Dm755 /usr/local/bin/axyl-mirrorlist /mnt/usr/local/bin/axyl-mirrorlist
     install -Dm755 /usr/local/bin/axyl-update /mnt/usr/local/bin/axyl-update
     install -Dm755 /usr/local/bin/axyl-seed /mnt/usr/local/bin/axyl-seed
-    install -Dm755 /usr/local/bin/axyl-display-detect \
-        /mnt/usr/local/bin/axyl-display-detect
-    install -Dm644 /etc/systemd/system/axyl-display-detect.service \
-        /mnt/etc/systemd/system/axyl-display-detect.service
     install -Dm644 /etc/systemd/system/axyl-seed.service \
         /mnt/etc/systemd/system/axyl-seed.service
 
@@ -374,15 +357,6 @@ copy_payload() {
         done
     fi
 
-    cat > /mnt/etc/greetd/config.toml <<'EOF'
-[terminal]
-vt = 7
-
-[default_session]
-command = "agreety --cmd /usr/local/bin/start-hyprland-session"
-user = "greeter"
-EOF
-
     printf '%s\n' "$TARGET_HOSTNAME" > /mnt/etc/hostname
     cat > /mnt/etc/hosts <<EOF
 127.0.0.1   localhost
@@ -405,14 +379,12 @@ configure_system() {
         done
     '
 
-    run_arch_chroot /mnt bash -c 'getent group greeter >/dev/null || groupadd -r greeter; getent passwd greeter >/dev/null || useradd -r -M -d /var/lib/greetd -s /usr/bin/nologin greeter'
     run_arch_chroot /mnt useradd -m -G wheel,audio,video,render,input,storage,optical,network \
         -s /bin/zsh "$TARGET_USER"
-    # useradd's skel copy can be partial; sync it so the session config is whole.
+    # useradd's skel copy can be partial; sync it so the shell and editor
+    # configs are whole.
     run_arch_chroot /mnt cp -a /etc/skel/. "/home/$TARGET_USER/"
     run_arch_chroot /mnt chown -R "$TARGET_USER:$TARGET_USER" "/home/$TARGET_USER"
-    run_arch_chroot /mnt test -f "/home/$TARGET_USER/.config/hypr/hyprland.lua" \
-        || die "Installed skel is missing .config/hypr/hyprland.lua"
     printf '%s:%s\n' "$TARGET_USER" "$PASSWORD" | run_arch_chroot /mnt chpasswd
     run_arch_chroot /mnt usermod -L root >/dev/null 2>&1 || true
 
@@ -424,26 +396,16 @@ configure_system() {
     # The Pi has no RTC; hwclock is a no-op but must not fail the install.
     run_arch_chroot /mnt hwclock --systohc >/dev/null 2>&1 || true
     run_arch_chroot /mnt locale-gen
-    run_arch_chroot /mnt sudo -u "$TARGET_USER" -H xdg-user-dirs-update
-    if [[ -x "/mnt/home/$TARGET_USER/.config/theme/render.py" ]]; then
-        run_arch_chroot /mnt sudo -u "$TARGET_USER" -H \
-            env HOME="/home/$TARGET_USER" \
-            "/home/$TARGET_USER/.config/theme/render.py" || true
-    fi
-    run_arch_chroot /mnt fc-cache -f >/dev/null 2>&1 || true
 
     run_arch_chroot /mnt systemctl enable \
         NetworkManager.service getty@tty1.service bluetooth.service \
         systemd-timesyncd.service fstrim.timer earlyoom.service sshd.service
-    if [[ -f /mnt/etc/systemd/system/axyl-display-detect.service ]]; then
-        run_arch_chroot /mnt systemctl enable axyl-display-detect.service
-    fi
     if [[ -f /mnt/etc/systemd/system/axyl-seed.service ]]; then
         run_arch_chroot /mnt systemctl enable axyl-seed.service
     fi
     run_arch_chroot /mnt systemctl disable NetworkManager-wait-online.service \
-        greetd.service getty@tty2.service || true
-    run_arch_chroot /mnt systemctl set-default graphical.target
+        getty@tty2.service || true
+    run_arch_chroot /mnt systemctl set-default multi-user.target
     ok "System configured"
 }
 
@@ -478,7 +440,7 @@ write_boot_config() {
     local f
     for f in Image initramfs-linux.img config.txt cmdline.txt start4.elf \
              fixup4.dat bcm2711-rpi-4-b.dtb \
-             overlays/vc4-kms-v3d.dtbo overlays/axyl-waveshare35.dtbo; do
+             overlays/axyl-waveshare35.dtbo; do
         [[ -e "/mnt/boot/$f" ]] || die "Missing /boot/$f on the new target"
     done
     # Pi 5 boots from its SPI EEPROM bootloader, so the boot partition only

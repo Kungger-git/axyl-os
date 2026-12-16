@@ -4,7 +4,6 @@ ConditionPathExists=|/boot/wpa_supplicant.conf
 ConditionPathExists=|/boot/custom.toml
 Wants=NetworkManager.service
 After=NetworkManager.service
-Before=greetd.service
 
 [Service]
 Type=oneshot

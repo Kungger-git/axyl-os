@@ -75,7 +75,7 @@ if [[ "${QEMU_CHOICE,,}" == "y" ]]; then
         install_pkgs qemu-system-arm mtools xz-utils
     fi
     ok "Test dependencies installed"
-    note "Smoke test:  ./test.sh --graphical"
+    note "Smoke test:  ./test.sh"
     note "The test boots -M virt with the image as a virtio disk; it does not"
     note "exercise the Pi firmware, so real hardware testing is still required."
 else

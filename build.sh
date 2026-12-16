@@ -35,7 +35,7 @@ Output: axyl-out/pi/axyl-pi-<version>-aarch64.img.xz
         plus a .sha256 and a manifest file.
 
 Requirements: an aarch64 host and Docker (and network access on first build).
-Test the result with: ./test.sh --graphical
+Test the result with: ./test.sh
 EOF
     exit 0
 fi

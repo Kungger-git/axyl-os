@@ -5,11 +5,8 @@ arm_64bit=1
 kernel=Image
 initramfs initramfs-linux.img followkernel
 
-dtoverlay=vc4-kms-v3d
-cma-256
 disable_overscan=1
 disable_splash=1
-dtparam=audio=on
 
 [pi5]
 dtparam=pciex1

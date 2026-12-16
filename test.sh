@@ -7,7 +7,7 @@
 # raw image as a virtio disk. Real firmware/Pi 5/NVMe testing needs hardware.
 #
 #   ./test.sh                 # newest image, serial console
-#   ./test.sh --graphical     # virtio-gpu + GTK window
+#   ./test.sh --graphical     # virtio-gpu + GTK window (text console)
 #   ./test.sh --dry-run       # print the QEMU command
 set -euo pipefail
 
