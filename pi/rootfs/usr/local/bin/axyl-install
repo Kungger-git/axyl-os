@@ -16,6 +16,7 @@ PKG_LIST="/usr/local/share/axyl/packages.target"
 START_WRAPPER="/usr/local/bin/start-hyprland-session"
 CONFIG_TEMPLATE="/usr/local/share/axyl/config.txt"
 CMDLINE_TEMPLATE="/usr/local/share/axyl/cmdline.txt"
+OVERLAY_SOURCE="/usr/local/share/axyl/axyl-waveshare35.dtbo"
 PACSTRAP="/usr/bin/pacstrap"
 GENFSTAB="/usr/bin/genfstab"
 ARCH_CHROOT="/usr/bin/arch-chroot"
@@ -90,6 +91,34 @@ done
 [[ -x "$START_WRAPPER" ]] || die "Missing session wrapper: $START_WRAPPER"
 [[ -f "$CONFIG_TEMPLATE" && -f "$CMDLINE_TEMPLATE" ]] \
     || die "Missing boot templates in /usr/local/share/axyl"
+# Older images only kept the overlay on /boot; accept that copy as a fallback.
+[[ -f "$OVERLAY_SOURCE" ]] \
+    || OVERLAY_SOURCE="/boot/overlays/axyl-waveshare35.dtbo"
+# Validate the whole payload before the target disk is erased.
+for path in \
+    /usr/local/bin/chromium-wayland \
+    /usr/local/bin/axyl-install \
+    /usr/local/bin/axyl-setup \
+    /usr/local/bin/axyl-game \
+    /usr/local/bin/axyl-mirrorlist \
+    /usr/local/bin/axyl-update \
+    /usr/local/bin/axyl-seed \
+    /usr/local/bin/axyl-display-detect \
+    /etc/systemd/system/axyl-display-detect.service \
+    /etc/systemd/system/axyl-seed.service \
+    "$OVERLAY_SOURCE" \
+    /etc/axyl/variant \
+    /etc/issue \
+    /etc/pacman.conf \
+    /etc/pacman.d/mirrorlist \
+    /etc/pacman.d/hooks/99-axyl-os-release.hook \
+    /etc/mkinitcpio.conf \
+    /etc/sysctl.d/99-zram.conf \
+    /etc/systemd/zram-generator.conf \
+    /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf \
+    /etc/skel/.config/hypr/hyprland.lua; do
+    [[ -e "$path" ]] || die "Missing required setup file: $path"
+done
 [[ "$TARGET_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "Invalid user name: $TARGET_USER"
 [[ "$TARGET_USER" != "root" ]] || die "Refusing to create the root account as the desktop user"
 [[ "$TARGET_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] \
@@ -110,16 +139,34 @@ if (( ${#PASSWORD} < 8 )); then
     warn "Password is shorter than 8 characters"
 fi
 
-root_disk() {
-    local src pk
-    src="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
-    [[ -b "$src" ]] || return 0
+source_disk() {
+    local src=${1:-} pk
+    [[ -n "$src" && -b "$src" ]] || return 0
+    src="$(readlink -f "$src")"
     pk="$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1 | tr -d '[:space:]')"
     if [[ -n "$pk" ]]; then
         printf '/dev/%s\n' "$pk"
     else
         printf '%s\n' "$src"
     fi
+}
+
+root_disk() {
+    source_disk "$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+}
+
+is_live_disk() {
+    local src disk
+    while IFS= read -r src; do
+        [[ -n "$src" ]] || continue
+        disk="$(source_disk "$src")"
+        [[ -n "$disk" && "$disk" == "$DISK" ]] && return 0
+    done < <(
+        findmnt -n -o SOURCE / 2>/dev/null || true
+        findmnt -n -o SOURCE /boot 2>/dev/null || true
+        swapon --noheadings --raw --show=NAME 2>/dev/null || true
+    )
+    return 1
 }
 
 is_usb() {
@@ -140,9 +187,12 @@ validate_disk() {
     [[ "$(lsblk -dno TYPE "$DISK" 2>/dev/null | tr -d '[:space:]')" == "disk" ]] \
         || die "Refusing non-whole-disk target: $DISK"
     case "$(basename "$DISK")" in
-        *boot[0-9]|*rpmb) die "Refusing eMMC boot/RPMB partition: $DISK" ;;
+        loop*|ram*|zram*|sr*|*boot[0-9]|*rpmb)
+            die "Refusing virtual, optical or eMMC boot target: $DISK" ;;
     esac
-    [[ "$DISK" != "$(root_disk)" ]] || die "Refusing to install over the live/root disk"
+    if is_live_disk; then
+        die "Refusing to install over a disk in use by the running system: $DISK"
+    fi
 
     local bytes
     bytes="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
@@ -277,23 +327,22 @@ copy_payload() {
 
     install -Dm755 "$START_WRAPPER" /mnt/usr/local/bin/start-hyprland-session
     install -Dm755 /usr/local/bin/chromium-wayland /mnt/usr/local/bin/chromium-wayland
+    install -Dm755 /usr/local/bin/axyl-install /mnt/usr/local/bin/axyl-install
     install -Dm755 /usr/local/bin/axyl-setup /mnt/usr/local/bin/axyl-setup
     install -Dm755 /usr/local/bin/axyl-game /mnt/usr/local/bin/axyl-game
     install -Dm755 /usr/local/bin/axyl-mirrorlist /mnt/usr/local/bin/axyl-mirrorlist
     install -Dm755 /usr/local/bin/axyl-update /mnt/usr/local/bin/axyl-update
-    if [[ -f /usr/local/bin/axyl-display-detect \
-          && -f /etc/systemd/system/axyl-display-detect.service ]]; then
-        install -Dm755 /usr/local/bin/axyl-display-detect \
-            /mnt/usr/local/bin/axyl-display-detect
-        install -Dm644 /etc/systemd/system/axyl-display-detect.service \
-            /mnt/etc/systemd/system/axyl-display-detect.service
-    else
-        warn "axyl-display-detect missing; greetd stays disabled on the target"
-    fi
+    install -Dm755 /usr/local/bin/axyl-seed /mnt/usr/local/bin/axyl-seed
+    install -Dm755 /usr/local/bin/axyl-display-detect \
+        /mnt/usr/local/bin/axyl-display-detect
+    install -Dm644 /etc/systemd/system/axyl-display-detect.service \
+        /mnt/etc/systemd/system/axyl-display-detect.service
+    install -Dm644 /etc/systemd/system/axyl-seed.service \
+        /mnt/etc/systemd/system/axyl-seed.service
 
     rm -f /mnt/etc/os-release
-    install -Dm644 /etc/os-release /mnt/etc/os-release
     install -Dm644 /etc/os-release /mnt/usr/lib/os-release
+    ln -sfn ../usr/lib/os-release /mnt/etc/os-release
     install -Dm644 /etc/axyl/variant /mnt/etc/axyl/variant
     install -Dm644 /etc/pacman.conf /mnt/etc/pacman.conf
     install -Dm644 /etc/pacman.d/mirrorlist /mnt/etc/pacman.d/mirrorlist
@@ -307,16 +356,23 @@ copy_payload() {
     install -Dm644 "$CONFIG_TEMPLATE" /mnt/usr/local/share/axyl/config.txt
     install -Dm644 "$CMDLINE_TEMPLATE" /mnt/usr/local/share/axyl/cmdline.txt
     install -Dm644 "$PKG_LIST" /mnt/usr/local/share/axyl/packages.target
-    if [[ -f /usr/local/share/axyl/axyl-waveshare35.dtbo ]]; then
-        install -Dm644 /usr/local/share/axyl/axyl-waveshare35.dtbo \
-            /mnt/usr/local/share/axyl/axyl-waveshare35.dtbo
-    fi
+    install -Dm644 "$OVERLAY_SOURCE" \
+        /mnt/usr/local/share/axyl/axyl-waveshare35.dtbo
 
     install -Dm644 /etc/sysctl.d/99-zram.conf /mnt/etc/sysctl.d/99-zram.conf
     install -Dm644 /etc/systemd/zram-generator.conf \
         /mnt/etc/systemd/zram-generator.conf
     install -Dm644 /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf \
         /mnt/etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf
+    # Carry the Wi-Fi credentials so the new disk comes up without a monitor.
+    if compgen -G "/etc/NetworkManager/system-connections/*.nmconnection" >/dev/null; then
+        install -d -m 0700 /mnt/etc/NetworkManager/system-connections
+        local conn
+        for conn in /etc/NetworkManager/system-connections/*.nmconnection; do
+            install -Dm600 "$conn" \
+                "/mnt/etc/NetworkManager/system-connections/$(basename "$conn")"
+        done
+    fi
 
     cat > /mnt/etc/greetd/config.toml <<'EOF'
 [terminal]
@@ -382,6 +438,9 @@ configure_system() {
     if [[ -f /mnt/etc/systemd/system/axyl-display-detect.service ]]; then
         run_arch_chroot /mnt systemctl enable axyl-display-detect.service
     fi
+    if [[ -f /mnt/etc/systemd/system/axyl-seed.service ]]; then
+        run_arch_chroot /mnt systemctl enable axyl-seed.service
+    fi
     run_arch_chroot /mnt systemctl disable NetworkManager-wait-online.service \
         greetd.service getty@tty2.service || true
     run_arch_chroot /mnt systemctl set-default graphical.target
@@ -410,20 +469,18 @@ write_boot_config() {
         || die "Missing Broadcom device trees on the new /boot"
 
     install -Dm644 "$CONFIG_TEMPLATE" /mnt/boot/config.txt
-    if [[ -f /usr/local/share/axyl/axyl-waveshare35.dtbo ]]; then
-        install -Dm644 /usr/local/share/axyl/axyl-waveshare35.dtbo \
-            /mnt/boot/overlays/axyl-waveshare35.dtbo
-    else
-        warn "Missing /usr/local/share/axyl/axyl-waveshare35.dtbo (SPI panel)"
-    fi
+    install -Dm644 "$OVERLAY_SOURCE" \
+        /mnt/boot/overlays/axyl-waveshare35.dtbo
     sed "s/@PARTUUID@/$partuuid/" "$CMDLINE_TEMPLATE" > /mnt/boot/cmdline.txt
     chmod 0644 /mnt/boot/cmdline.txt
 
-    # The vc4 KMS overlay lives in raspberrypi-overlays; without it Hyprland
-    # has no DRM device.
-    [[ -e /mnt/boot/overlays/vc4-kms-v3d.dtbo ]] \
-        || warn "Missing /boot/overlays/vc4-kms-v3d.dtbo (raspberrypi-overlays)"
-
+    # Fail before unmounting rather than leaving an unbootable target.
+    local f
+    for f in Image initramfs-linux.img config.txt cmdline.txt start4.elf \
+             fixup4.dat bcm2711-rpi-4-b.dtb \
+             overlays/vc4-kms-v3d.dtbo overlays/axyl-waveshare35.dtbo; do
+        [[ -e "/mnt/boot/$f" ]] || die "Missing /boot/$f on the new target"
+    done
     # Pi 5 boots from its SPI EEPROM bootloader, so the boot partition only
     # needs config.txt, the kernel, the board DTB and the overlays.
     [[ -e /mnt/boot/bcm2712-rpi-5-b.dtb ]] \

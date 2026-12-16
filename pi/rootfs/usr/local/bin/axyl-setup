@@ -35,8 +35,9 @@ command = "agreety --cmd /usr/local/bin/start-hyprland-session"
 user = "greeter"
 EOF
 
-for svc in NetworkManager getty@tty1 axyl-display-detect bluetooth \
-           systemd-timesyncd fstrim.timer earlyoom.service sshd.service; do
+for svc in NetworkManager getty@tty1 axyl-display-detect axyl-seed \
+           axyl-growroot bluetooth systemd-timesyncd fstrim.timer \
+           earlyoom.service sshd.service; do
     if systemctl cat "$svc" &>/dev/null; then
         systemctl enable "$svc"
     fi
@@ -48,6 +49,9 @@ systemctl set-default graphical.target
 if [[ -f /usr/local/share/axyl/axyl-waveshare35.dtbo ]]; then
     install -Dm644 /usr/local/share/axyl/axyl-waveshare35.dtbo \
         /boot/overlays/axyl-waveshare35.dtbo
+elif [[ -f /boot/overlays/axyl-waveshare35.dtbo ]]; then
+    install -Dm644 /boot/overlays/axyl-waveshare35.dtbo \
+        /usr/local/share/axyl/axyl-waveshare35.dtbo
 fi
 
 sudo -u "$REALUSER" xdg-user-dirs-update

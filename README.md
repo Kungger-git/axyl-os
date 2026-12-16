@@ -167,14 +167,20 @@ Options: `--auto`, `--disk`, `--password` (`AXYL_PASSWORD`), `--yes`,
 
 The installer:
 
-- refuses non-block devices, non-whole disks, disks under 8 GiB, disks with
-  mounted partitions, and the disk hosting the running system;
+- validates every required setup file before erasing anything;
+- refuses non-block devices, non-whole disks, virtual/optical disks, disks
+  under 8 GiB, disks with mounted partitions, and any disk in use by the
+  running system (`/`, `/boot` or swap);
 - allows USB targets by default (there is no other way to install to one) but
   still refuses the live SD card;
 - writes MBR + 512 MiB FAT32 boot + ext4 root, pacstraps
-  `/usr/local/share/axyl/packages.target`, copies the Axyl configuration and
-  the stock boot files, creates the user, and installs no bootloader — the Pi
-  firmware boots `config.txt`/`Image` directly;
+  `/usr/local/share/axyl/packages.target`, copies the Axyl configuration
+  (including `axyl-install`, `axyl-setup`, `axyl-seed` and the current
+  NetworkManager Wi-Fi profiles) and the stock boot files, creates the user,
+  and installs no bootloader — the Pi firmware boots `config.txt`/`Image`
+  directly;
+- fails the install if any required firmware, kernel, initramfs, overlay or
+  board DTB file is missing from the new boot partition;
 - leaves the running SD card untouched, so the Pi still boots from it until
   you change the boot order.
 
@@ -386,9 +392,9 @@ firmware emulation, so CI cannot boot the desktop or exercise the SPI panel.
 
 `axyl-setup` (installed systems) re-applies the greeter-only greetd config,
 repairs root ownership on `/` and `/usr`, applies the NetworkManager Wi-Fi
-powersave setting, installs the SPI overlay, enables the tty1 console fallback,
-and re-renders the theme. The installer does **not** keep passwordless sudo on
-the target.
+powersave setting, installs/restores the SPI overlay, enables the tty1 console
+fallback and seed/grow services when present, and re-renders the theme. The
+installer does **not** keep passwordless sudo on the target.
 
 ## Troubleshooting
 

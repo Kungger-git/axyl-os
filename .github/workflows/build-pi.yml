@@ -149,11 +149,21 @@ jobs:
           root=/mnt/axyl-root
           grep -q '^IMAGE_ID=axyl-pi$' "$root/etc/os-release" \
             || { echo "os-release is not branded axyl-pi"; exit 1; }
-          for b in axyl-install start-hyprland-session chromium-wayland axyl-growroot \
+          for b in axyl-install axyl-setup axyl-seed axyl-game axyl-display-detect \
+                   start-hyprland-session chromium-wayland axyl-growroot \
                    axyl-mirrorlist axyl-update; do
             [[ -x "$root/usr/local/bin/$b" ]] \
               || { echo "missing executable /usr/local/bin/$b"; exit 1; }
           done
+          [[ -f "$root/usr/local/share/axyl/axyl-waveshare35.dtbo" ]] \
+            || { echo "SPI overlay missing from /usr/local/share/axyl"; exit 1; }
+          grep -q '^dtoverlay=axyl-waveshare35$' \
+            "$root/usr/local/share/axyl/config.txt" \
+            || { echo "stale boot config template in /usr/local/share/axyl"; exit 1; }
+          [[ -f "$root/etc/systemd/system/axyl-seed.service" ]] \
+            || { echo "missing axyl-seed.service"; exit 1; }
+          [[ -L "$root/etc/systemd/system/multi-user.target.wants/axyl-seed.service" ]] \
+            || { echo "axyl-seed.service is not enabled"; exit 1; }
           # The checkout uid must not leak onto / or /usr (breaks sshd userdbctl
           # and makes systemd-tmpfiles reject the root paths).
           [[ "$(stat -c '%u:%g' "$root" "$root/usr" "$root/usr/lib/os-release" \
@@ -167,8 +177,6 @@ jobs:
           grep -qE '^NoUpgrade[[:space:]]*=[[:space:]]*etc/pacman\.d/mirrorlist$' \
             "$root/etc/pacman.conf" \
             || { echo "mirrorlist is not protected by NoUpgrade"; exit 1; }
-          [[ -x "$root/usr/local/bin/axyl-display-detect" ]] \
-            || { echo "missing executable /usr/local/bin/axyl-display-detect"; exit 1; }
           [[ -f "$root/etc/systemd/system/axyl-display-detect.service" ]] \
             || { echo "missing axyl-display-detect.service"; exit 1; }
           [[ -L "$root/etc/systemd/system/getty.target.wants/getty@tty1.service" ]] \

@@ -48,7 +48,24 @@ rest leaked into the image.
 `iw dev wlan0 get power_save` reported `Power save: on`. `brcmfmac` power save
 adds latency and can drop frames on the Pi.
 
-### 4. Healthy items
+### 4. Installer template and payload drift
+
+- `/usr/local/share/axyl/config.txt` on this Pi was the old template without
+  `dtoverlay=axyl-waveshare35`, and
+  `/usr/local/share/axyl/axyl-waveshare35.dtbo` was missing. A new
+  `axyl-install` would therefore have written a target without the SPI panel.
+- `axyl-install` did not copy itself, `axyl-seed`/its unit, or existing
+  NetworkManager connection profiles to the target. The target would boot
+  without Wi-Fi and without the installer needed to re-run it.
+- Missing boot-chain files (`Image`, initramfs, firmware, overlays) were only
+  warnings in `write_boot_config`; a broken target could be reported as a
+  successful install. Payload files were also validated only after erasing the
+  disk.
+- Disk safety only protected the disk hosting `/`; a disk used for `/boot` or
+  swap was not checked, and virtual/optical devices were not rejected in
+  `--disk` mode.
+
+### 5. Healthy items
 
 - `axyl-growroot` succeeded (`/var/lib/axyl/grown` present, filesystem 29.2 GiB).
 - zram swap active (`/dev/zram0`, zstd, 1.8 GiB), earlyoom/timesyncd/sshd/
@@ -84,9 +101,16 @@ adds latency and can drop frames on the Pi.
 - `pi/rootfs/etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf`:
   `[connection] wifi.powersave = 2`.
 - `pi/rootfs/usr/local/bin/axyl-install`: copies `axyl-mirrorlist`,
-  `axyl-update`, and the NetworkManager powersave conf to installed targets.
-- `pi/rootfs/usr/local/bin/axyl-setup`: repairs `/`/`/usr` ownership and writes
-  the powersave conf on existing installed systems.
+  `axyl-update`, `axyl-install`, `axyl-seed`/unit, and the NetworkManager
+  powersave conf plus existing `*.nmconnection` profiles to installed targets;
+  creates `/etc/os-release` as the usual symlink; preflights every required
+  payload file before partitioning; refuses disks used by `/`, `/boot` or swap
+  and virtual/optical/eMMC boot devices; falls back to
+  `/boot/overlays/axyl-waveshare35.dtbo` when the share copy is missing; fails
+  `write_boot_config` if any required boot-chain file is absent.
+- `pi/rootfs/usr/local/bin/axyl-setup`: repairs `/`/`/usr` ownership, writes the
+  powersave conf, enables `axyl-seed`/`axyl-growroot` when present, and restores
+  a missing `/usr/local/share/axyl/axyl-waveshare35.dtbo` from `/boot`.
 - `.github/workflows/build-pi.yml`: verifies the new scripts/config and root
   ownership/modes in the built image.
 - `README.md`, `CLAUDE.md`: documented the commands, layout, ownership pitfall,
@@ -103,6 +127,11 @@ sudo install -Dm755 pi/rootfs/usr/local/bin/axyl-update /usr/local/bin/axyl-upda
 sudo install -Dm644 pi/rootfs/etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf \
     /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf
 sudo install -Dm644 pi/pacman.conf /etc/pacman.conf
+sudo install -Dm755 pi/rootfs/usr/local/bin/axyl-install /usr/local/bin/axyl-install
+sudo install -Dm755 pi/rootfs/usr/local/bin/axyl-setup /usr/local/bin/axyl-setup
+sudo install -Dm644 pi/boot/config.txt /usr/local/share/axyl/config.txt
+sudo install -Dm644 pi/boot/overlays/axyl-waveshare35.dtbo \
+    /usr/local/share/axyl/axyl-waveshare35.dtbo
 sudo rm -f /etc/pacman.d/mirrorlist.pacnew
 sudo axyl-mirrorlist
 sudo pacman -Syy
@@ -128,7 +157,12 @@ test ! -e /etc/pacman.d/mirrorlist.pacnew
 grep -q '^NoUpgrade.*mirrorlist' /etc/pacman.conf
 
 iw dev wlan0 get power_save               # expect "Power save: off"
-bash -n pi/rootfs/usr/local/bin/axyl-mirrorlist pi/rootfs/usr/local/bin/axyl-update
+bash -n pi/rootfs/usr/local/bin/axyl-mirrorlist pi/rootfs/usr/local/bin/axyl-update \
+    pi/rootfs/usr/local/bin/axyl-install pi/rootfs/usr/local/bin/axyl-setup
+
+cmp pi/boot/config.txt /usr/local/share/axyl/config.txt
+cmp pi/boot/overlays/axyl-waveshare35.dtbo \
+    /usr/local/share/axyl/axyl-waveshare35.dtbo
 ```
 
 Remaining boot log noise that is not caused by this bug:

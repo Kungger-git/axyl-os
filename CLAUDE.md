@@ -341,8 +341,11 @@ Options: `--auto`, `--disk`, `--password`/`AXYL_PASSWORD`, `--yes`, `--user`,
 
 Safety rules that must not be relaxed:
 
-- refuses non-block devices and non-whole disks;
-- refuses the disk that hosts the running root (`findmnt /` → `lsblk PKNAME`);
+- preflights every required payload file before the target disk is erased;
+- refuses non-block devices, non-whole disks and virtual/optical/eMMC boot
+  devices;
+- refuses any disk in use by the running system (`/`, `/boot` or swap via
+  `findmnt`/`swapon` → `lsblk PKNAME`);
 - refuses disks below 8 GiB and disks with mounted partitions;
 - **USB targets are allowed** (no `--allow-usb` gate) because the Pi has no
   other way to install to one, but the live SD card is still refused;
@@ -352,16 +355,18 @@ Flow: `wait_network` → `validate_disk`/`choose_disk` → `confirm_erase` (typi
 `ERASE`) → `partition_disk` (MBR, 512 MiB FAT32 `AXYLBOOT`, ext4 `AXYLROOT`,
 mount `/mnt` + `/mnt/boot`) → `install_packages` (`pacstrap -K`, retry without
 `-K`, `genfstab -U`, `noatime`, `fmask=0077,dmask=0077`) → `copy_payload`
-(skel, session wrapper, Chromium wrapper, axyl-setup, axyl-game,
-axyl-mirrorlist, axyl-update, axyl-display-detect, its systemd unit,
-os-release, variant, pacman.conf, mirrorlist, hook, mkinitcpio.conf,
-NetworkManager powersave conf, boot templates, SPI overlay, zram/sysctl,
+(skel, session wrapper, Chromium wrapper, axyl-install, axyl-setup, axyl-game,
+axyl-mirrorlist, axyl-update, axyl-seed and its unit, axyl-display-detect and
+its unit, os-release symlink, variant, pacman.conf, mirrorlist, hook,
+mkinitcpio.conf, NetworkManager powersave conf and existing
+`*.nmconnection` profiles, boot templates, SPI overlay, zram/sysctl,
 greeter-only greetd config, hostname/hosts/locale) →
 `configure_system` (groups, greeter user, useradd, chpasswd, lock root, wheel
-sudo, timezone, locale-gen, xdg dirs, theme render, fc-cache, services,
-`set-default graphical.target`) → `install_initramfs` (`mkinitcpio -P`) →
-`write_boot_config` (DTBs at the boot root, `/boot/overlays/axyl-waveshare35.dtbo`,
-config.txt + cmdline.txt with the new `PARTUUID`, Pi 5 device-tree warning) →
+sudo, timezone, locale-gen, xdg dirs, theme render, fc-cache, services incl.
+`axyl-seed`, `set-default graphical.target`) → `install_initramfs`
+(`mkinitcpio -P`) → `write_boot_config` (DTBs at the boot root,
+`/boot/overlays/axyl-waveshare35.dtbo`, config.txt + cmdline.txt with the new
+`PARTUUID`, fatal check for the whole boot chain, Pi 5 device-tree warning) →
 unmount.
 
 The installer never touches the running SD system, installs no bootloader, and
@@ -536,7 +541,9 @@ Run mentally after every edit session:
   `[pi5] dtparam=pciex1` block.
 - `pi/boot/overlays/axyl-waveshare35.dtbo` matches its `.dts` source
   (`dtc -@ -I dts -O dtb` after any edit) and is installed by both
-  `tools/build-pi-image.sh` and `axyl-install`/`axyl-setup`.
+  `tools/build-pi-image.sh` and `axyl-install`/`axyl-setup`; the image keeps a
+  copy in `/usr/local/share/axyl/` beside the current `config.txt` template.
+  Older images can fall back to `/boot/overlays/axyl-waveshare35.dtbo`.
 - `getty@tty1` and `axyl-display-detect` are enabled; `greetd` and
   `getty@tty2` are not.
 - `/etc/fstab` mounts both the root and the `AXYLBOOT` partition at `/boot`;
