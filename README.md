@@ -125,6 +125,33 @@ partition before the first boot:
 `axyl-seed` applies the file through NetworkManager and deletes it after a
 successful connect; if the join fails it keeps the file and retries on the next
 boot. Both files are on the FAT partition, so they can be created from any OS.
+Wi-Fi power saving is disabled by default (`99-axyl-wifi-powersave.conf`) to
+avoid `brcmfmac` latency spikes and dropped frames.
+
+## Updating
+
+The image ships `axyl-mirrorlist`, which benchmarks the official Arch Linux ARM
+mirrors against `core.db` and writes the fastest working ones to
+`/etc/pacman.d/mirrorlist`:
+
+```bash
+sudo axyl-mirrorlist              # probe mirrors and rewrite the list
+sudo axyl-mirrorlist --dry-run    # show ranking without writing
+sudo axyl-mirrorlist --count 3    # keep more/fewer mirrors
+```
+
+The previous list is kept as `/etc/pacman.d/mirrorlist.bak`. `pacman.conf`
+marks the mirrorlist as `NoUpgrade`, so `pacman-mirrorlist` package upgrades do
+not overwrite it or leave `mirrorlist.pacnew` behind.
+
+Refresh the mirrorlist and run a full system upgrade with:
+
+```bash
+sudo axyl-update
+sudo axyl-update --no-mirrors    # keep the current mirrorlist
+```
+
+Extra arguments are passed to `pacman -Syu`.
 
 ## Install to NVMe or USB SSD
 
@@ -293,16 +320,18 @@ pi/
   boot/overlays/       axyl-waveshare35.dts/.dtbo (ILI9486 console panel)
   customize_rootfs.sh  chroot hook: locale, user, services, initramfs
   rootfs/              overlay copied into the image root
-    etc/               os-release, greetd autologin, mkinitcpio, zram, systemd units
+    etc/               os-release, greetd autologin, NetworkManager powersave,
+                       mkinitcpio, zram, systemd units
     usr/local/bin/     axyl-install, axyl-setup, axyl-seed, axyl-growroot,
                        axyl-display-detect, start-hyprland-session,
-                       chromium-wayland, axyl-game
+                       chromium-wayland, axyl-game, axyl-mirrorlist, axyl-update
 skel/                  shared desktop configuration, synced from master
 docker/Dockerfile.pi   aarch64 builder root filesystem
 tools/build-pi-image.sh  image assembly (runs inside the builder)
 tools/sync-skel.sh     pull skel/ from origin/master
 tools/reassemble-image.sh  join and verify split release assets
 build.sh flash.sh test.sh setup.sh
+pi-audit-fixes-2026-12-16.md  device audit notes (ownership bug, mirrors, powersave)
 .github/workflows/build-pi.yml
 ```
 
@@ -356,8 +385,10 @@ firmware emulation, so CI cannot boot the desktop or exercise the SPI panel.
 | `root` | locked | `sudo -i` |
 
 `axyl-setup` (installed systems) re-applies the greeter-only greetd config,
-installs the SPI overlay, enables the tty1 console fallback, and re-renders the
-theme. The installer does **not** keep passwordless sudo on the target.
+repairs root ownership on `/` and `/usr`, applies the NetworkManager Wi-Fi
+powersave setting, installs the SPI overlay, enables the tty1 console fallback,
+and re-renders the theme. The installer does **not** keep passwordless sudo on
+the target.
 
 ## Troubleshooting
 
@@ -371,6 +402,8 @@ theme. The installer does **not** keep passwordless sudo on the target.
 | Boots to the tty1 console instead of Hyprland | No HDMI/DSI connector is connected, so `axyl-display-detect` keeps the console on the SPI panel | Attach HDMI/DSI, or start `greetd` manually; the SPI panel cannot carry Wayland |
 | Kernel panic `VFS: Unable to mount root fs` | Root `PARTUUID` mismatch or missing storage module | Re-flash; the initramfs includes `sdhci`, `nvme`, `xhci_pci`, `usb_storage` |
 | Desktop starts but the card stays 8 GiB | `axyl-growroot` failed | `sudo growpart /dev/mmcblk0 2 && sudo resize2fs /dev/mmcblk0p2`, then `sudo touch /var/lib/axyl/grown` |
+| `sshd` logs `Unsafe AuthorizedKeysCommand "/usr/bin/userdbctl"` or `systemd-tmpfiles` warns `unsafe path transition / (owned by 1001)` | Old images leaked the checkout uid onto `/`, `/usr` and `/usr/lib/os-release` | `sudo chown root:root / /usr /usr/lib/os-release && sudo chmod 0755 /usr`, or run `sudo axyl-setup` / re-flash |
+| Mirrorlist is slow, stale or has a dead mirror | Static mirror list | `sudo axyl-mirrorlist`; `mirrorlist.pacnew` is handled by `NoUpgrade` and the updater |
 | Wi-Fi menu lists nothing | NetworkManager not running or the interface is rfkill-blocked | `sudo systemctl status NetworkManager`, `rfkill list` |
 | Wi-Fi associates but LAN/internet fails while Ethernet is also connected | Both interfaces are on the same subnet, so the wired route wins and replies leave on the wrong interface | Unplug Ethernet (Wi-Fi takes over), or raise the wired profile's route metric |
 | No sound | Wrong PipeWire sink | `wpctl status`, `pavucontrol`; Pi 5 has no analog jack |

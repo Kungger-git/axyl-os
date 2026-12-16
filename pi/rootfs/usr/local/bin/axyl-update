@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Refresh the ALARM mirrorlist and run a full pacman system upgrade.
+set -euo pipefail
+
+MIRRORLIST_CMD=/usr/local/bin/axyl-mirrorlist
+NO_MIRRORS=0
+
+usage() {
+    cat <<'EOF'
+Usage: sudo axyl-update [--no-mirrors] [-- pacman-arguments...]
+
+Refresh the Arch Linux ARM mirrorlist with axyl-mirrorlist, then run
+pacman -Syu. Extra arguments are passed to pacman.
+
+  --no-mirrors   skip axyl-mirrorlist and use the current mirrorlist
+  -h, --help     show this help
+EOF
+}
+
+while (($#)); do
+    case "$1" in
+        --no-mirrors) NO_MIRRORS=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; break ;;
+        *) break ;;
+    esac
+done
+
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo axyl-update" >&2; exit 1; }
+
+if (( ! NO_MIRRORS )); then
+    [[ -x "$MIRRORLIST_CMD" ]] || { echo "Missing $MIRRORLIST_CMD" >&2; exit 1; }
+    "$MIRRORLIST_CMD"
+fi
+
+exec pacman -Syu "$@"

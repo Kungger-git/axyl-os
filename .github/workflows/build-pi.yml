@@ -149,10 +149,24 @@ jobs:
           root=/mnt/axyl-root
           grep -q '^IMAGE_ID=axyl-pi$' "$root/etc/os-release" \
             || { echo "os-release is not branded axyl-pi"; exit 1; }
-          for b in axyl-install start-hyprland-session chromium-wayland axyl-growroot; do
+          for b in axyl-install start-hyprland-session chromium-wayland axyl-growroot \
+                   axyl-mirrorlist axyl-update; do
             [[ -x "$root/usr/local/bin/$b" ]] \
               || { echo "missing executable /usr/local/bin/$b"; exit 1; }
           done
+          # The checkout uid must not leak onto / or /usr (breaks sshd userdbctl
+          # and makes systemd-tmpfiles reject the root paths).
+          [[ "$(stat -c '%u:%g' "$root" "$root/usr" "$root/usr/lib/os-release" \
+              | sort -u)" == "0:0" ]] \
+            || { echo "non-root ownership on /, /usr or /usr/lib/os-release"; exit 1; }
+          [[ "$(stat -c '%a' "$root/usr")" == "755" ]] \
+            || { echo "unexpected mode on /usr"; exit 1; }
+          grep -q '^wifi\.powersave = 2$' \
+            "$root/etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf" \
+            || { echo "Wi-Fi powersave config missing"; exit 1; }
+          grep -qE '^NoUpgrade[[:space:]]*=[[:space:]]*etc/pacman\.d/mirrorlist$' \
+            "$root/etc/pacman.conf" \
+            || { echo "mirrorlist is not protected by NoUpgrade"; exit 1; }
           [[ -x "$root/usr/local/bin/axyl-display-detect" ]] \
             || { echo "missing executable /usr/local/bin/axyl-display-detect"; exit 1; }
           [[ -f "$root/etc/systemd/system/axyl-display-detect.service" ]] \

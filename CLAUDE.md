@@ -53,6 +53,8 @@ pi/
       greetd/config.toml     autologin via [initial_session]
       mkinitcpio.conf        Pi storage modules, zstd initramfs
       pacman.d/hooks/99-axyl-os-release.hook
+      NetworkManager/conf.d/99-axyl-wifi-powersave.conf
+                             disable Wi-Fi power saving on brcmfmac
       sysctl.d/99-zram.conf
       systemd/zram-generator.conf
       systemd/system/axyl-growroot.service
@@ -67,6 +69,8 @@ pi/
       start-hyprland-session Wayland session entry point (greetd)
       chromium-wayland       Chromium with Ozone/Wayland flags
       axyl-game              GameMode + gamescope wrapper (skips MangoHud)
+      axyl-mirrorlist        benchmark ALARM mirrors and rewrite mirrorlist
+      axyl-update            refresh mirrorlist then run pacman -Syu
 
 skel/                        shared /etc/skel, synced from master
 docker/Dockerfile.pi         ALARM aarch64 root filesystem (builder)
@@ -78,6 +82,7 @@ build.sh                     docker build + docker run of the image builder
 flash.sh                     SD/USB writer: checksum, read-back, Wi-Fi seed
 test.sh                      qemu-system-aarch64 -M virt smoke test
 setup.sh                     host prep (docker, optional qemu/mtools)
+pi-audit-fixes-2026-12-16.md device audit notes (ownership, mirrors, powersave)
 docs/screenshots/            README gallery (desktop only)
 .github/workflows/build-pi.yml
 ```
@@ -128,10 +133,17 @@ image and cannot be retried.
    mount at `/mnt`-style `$WORK/root`.
 5. `pacstrap -C pi/pacman.conf -K` the `pi/packages` list.
 6. Restores `pi/pacman.conf` and `pi/mirrorlist` over the package defaults.
-7. `cp -a skel/. → /etc/skel/`, then `cp -a pi/rootfs/. → /`.
+7. Copies `skel/. → /etc/skel/` and `pi/rootfs/. → /` with
+   `cp -a --no-preserve=ownership`, then enforces `root:root` and modes on
+   `/`, `/usr`, `/usr/lib/os-release`, `/etc` and `/usr/local`. Plain `cp -a`
+   would leak the checkout's uid (1001) onto `/` and `/usr` and follow the
+   `/etc/os-release` symlink into `/usr/lib/os-release`. (`/` mode is later set
+   to 555 by systemd's `root.conf` tmpfiles rule; only ownership is repaired.)
 8. Installs the boot templates, the SPI overlay and `packages.target` into
    `/usr/local/share/axyl/`, then runs `pi/customize_rootfs.sh` under
-   `arch-chroot` and deletes it.
+   `arch-chroot` and deletes it. After the chroot it asserts `/`, `/usr`,
+   `/usr/lib/os-release`, `/etc` and `/usr/local/bin` are `0:0` and that
+   `/usr` is mode 755.
 9. Writes `/boot/config.txt` and `cmdline.txt` with the root `PARTUUID`, and
    installs `/boot/overlays/axyl-waveshare35.dtbo`.
 10. Copies `/boot/dtbs/broadcom/*.dtb` to the boot-partition root, then fails
@@ -341,8 +353,9 @@ Flow: `wait_network` → `validate_disk`/`choose_disk` → `confirm_erase` (typi
 mount `/mnt` + `/mnt/boot`) → `install_packages` (`pacstrap -K`, retry without
 `-K`, `genfstab -U`, `noatime`, `fmask=0077,dmask=0077`) → `copy_payload`
 (skel, session wrapper, Chromium wrapper, axyl-setup, axyl-game,
-axyl-display-detect, its systemd unit, os-release, variant, pacman.conf,
-mirrorlist, hook, mkinitcpio.conf, boot templates, SPI overlay, zram/sysctl,
+axyl-mirrorlist, axyl-update, axyl-display-detect, its systemd unit,
+os-release, variant, pacman.conf, mirrorlist, hook, mkinitcpio.conf,
+NetworkManager powersave conf, boot templates, SPI overlay, zram/sysctl,
 greeter-only greetd config, hostname/hosts/locale) →
 `configure_system` (groups, greeter user, useradd, chpasswd, lock root, wheel
 sudo, timezone, locale-gen, xdg dirs, theme render, fc-cache, services,
@@ -510,7 +523,12 @@ Run mentally after every edit session:
   it).
 - Every script under `pi/rootfs/usr/local/bin/`, `skel/.local/bin/`,
   `skel/.config/rofi/*.sh` and `skel/.config/theme/*.py` appears in the
-  `chmod` loop of `pi/customize_rootfs.sh`.
+  `chmod` loop of `pi/customize_rootfs.sh`, and scripts installed systems need
+  (`axyl-mirrorlist`, `axyl-update`) are in `axyl-install`'s `copy_payload`.
+- `pi/pacman.conf` keeps `NoUpgrade = etc/pacman.d/mirrorlist`; `axyl-mirrorlist`
+  owns the generated mirrorlist and removes any stale `mirrorlist.pacnew`.
+- `pi/rootfs/etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf` is
+  installed by both the image overlay and `axyl-install`/`axyl-setup`.
 - `pi/rootfs/etc/mkinitcpio.conf` lists every storage module the installer can
   target and no `archiso*` hook.
 - `pi/boot/config.txt` keeps `arm_64bit=1`, `kernel=Image`,
@@ -582,6 +600,15 @@ Run mentally after every edit session:
 | `Missing /boot/Image` | kernel package did not install to `/boot` | check `pi/packages` contains `linux-aarch64` |
 | Image is huge / upload fails near 2 GiB | GitHub asset limit | keep `split -b 1900M` and upload the parts |
 | `docker build` fails on `FROM scratch` | a `RUN` was added to `Dockerfile.pi` | keep the Dockerfile to `COPY` only |
+| `sshd`: `Unsafe AuthorizedKeysCommand "/usr/bin/userdbctl"`; `systemd-tmpfiles`: `unsafe path transition / (owned by 1001)` | Old images copied the overlay with plain `cp -a`; the checkout uid landed on `/`, `/usr` and (through the `/etc/os-release` symlink) `/usr/lib/os-release` | Build copies with `--no-preserve=ownership` and chowns `/`, `/usr`, `/usr/lib/os-release`; `axyl-setup` repairs installed systems with `chown root:root / /usr /usr/lib/os-release && chmod 0755 /usr` |
+| `pacman-mirrorlist` upgrade leaves `mirrorlist.pacnew` | Axyl replaces the package's `/etc/pacman.d/mirrorlist` | `pi/pacman.conf` lists it as `NoUpgrade`; `axyl-mirrorlist` also removes stale `.pacnew` |
+
+### Networking / maintenance
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Wi-Fi latency spikes / dropped frames on Pi | `brcmfmac` power save enabled by default | `NetworkManager/conf.d/99-axyl-wifi-powersave.conf` sets `wifi.powersave = 2`; check `iw dev wlan0 get power_save` |
+| Mirrorlist is stale or a mirror is unreachable | Static 3-mirror list | `sudo axyl-mirrorlist` benchmarks official ALARM mirrors; `sudo axyl-update` refreshes mirrors then runs `pacman -Syu` |
 
 ### Shell / dotfiles
 

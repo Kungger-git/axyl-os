@@ -138,9 +138,14 @@ install -Dm644 "$SRC/pi/pacman.conf" "$ROOT/etc/pacman.conf"
 install -Dm644 "$SRC/pi/mirrorlist" "$ROOT/etc/pacman.d/mirrorlist"
 
 info "Copying skel and the Pi overlay"
-cp -a "$SRC/skel/." "$ROOT/etc/skel/"
-cp -a "$SRC/pi/rootfs/." "$ROOT/"
-# cp -a preserves the checkout's uid/gid; the image must own its system files.
+# Do not let the checkout's uid/gid leak into the image. Plain cp -a would
+# chown the destination / and /usr directories and follow the
+# /etc/os-release symlink into /usr/lib/os-release.
+cp -a --no-preserve=ownership "$SRC/skel/." "$ROOT/etc/skel/"
+cp -a --no-preserve=ownership "$SRC/pi/rootfs/." "$ROOT/"
+chown root:root "$ROOT" "$ROOT/usr" "$ROOT/usr/lib/os-release"
+chmod 0755 "$ROOT/usr"
+chmod 0644 "$ROOT/usr/lib/os-release"
 chown -R root:root "$ROOT/etc" "$ROOT/usr/local"
 
 install -Dm644 "$SRC/pi/boot/config.txt" "$ROOT/usr/local/share/axyl/config.txt"
@@ -153,6 +158,17 @@ install -Dm755 "$SRC/pi/customize_rootfs.sh" "$ROOT/root/customize_rootfs.sh"
 info "Configuring the image (locale, user, services, initramfs)"
 arch-chroot "$ROOT" /root/customize_rootfs.sh
 rm -f "$ROOT/root/customize_rootfs.sh"
+
+# The checkout uid leaking into the root filesystem breaks sshd's
+# AuthorizedKeysCommand check and makes systemd-tmpfiles reject / and /usr.
+for path in "$ROOT" "$ROOT/usr" "$ROOT/usr/lib/os-release" "$ROOT/etc" \
+            "$ROOT/usr/local/bin"; do
+    owner="$(stat -c '%u:%g' "$path")"
+    [[ "$owner" == "0:0" ]] \
+        || die "Non-root ownership on ${path#$ROOT}: $owner"
+done
+[[ "$(stat -c '%a' "$ROOT/usr")" == "755" ]] \
+    || die "Unexpected mode $(stat -c '%a' "$ROOT/usr") on /usr"
 
 # linux-aarch64 installs every vendor's device trees under /boot/dtbs, but the
 # Pi firmware only looks for the board DTB at the root of the boot partition.

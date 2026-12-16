@@ -13,6 +13,19 @@ fi
 
 echo "==> Axyl Linux post-install setup (Raspberry Pi)"
 
+# Older images could carry the checkout's uid on / and /usr, which makes
+# sshd's userdbctl check and systemd-tmpfiles reject those paths.
+chown root:root / /usr /usr/lib/os-release 2>/dev/null || true
+chmod 0755 /usr 2>/dev/null || true
+
+install -d -m 755 /etc/NetworkManager/conf.d
+cat > /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf <<'EOF'
+# brcmfmac on the Pi adds latency and drops frames when Wi-Fi sleeps.
+[connection]
+wifi.powersave = 2
+EOF
+chmod 0644 /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf
+
 cat > /etc/greetd/config.toml <<'EOF'
 [terminal]
 vt = 7

@@ -279,6 +279,8 @@ copy_payload() {
     install -Dm755 /usr/local/bin/chromium-wayland /mnt/usr/local/bin/chromium-wayland
     install -Dm755 /usr/local/bin/axyl-setup /mnt/usr/local/bin/axyl-setup
     install -Dm755 /usr/local/bin/axyl-game /mnt/usr/local/bin/axyl-game
+    install -Dm755 /usr/local/bin/axyl-mirrorlist /mnt/usr/local/bin/axyl-mirrorlist
+    install -Dm755 /usr/local/bin/axyl-update /mnt/usr/local/bin/axyl-update
     if [[ -f /usr/local/bin/axyl-display-detect \
           && -f /etc/systemd/system/axyl-display-detect.service ]]; then
         install -Dm755 /usr/local/bin/axyl-display-detect \
@@ -313,6 +315,8 @@ copy_payload() {
     install -Dm644 /etc/sysctl.d/99-zram.conf /mnt/etc/sysctl.d/99-zram.conf
     install -Dm644 /etc/systemd/zram-generator.conf \
         /mnt/etc/systemd/zram-generator.conf
+    install -Dm644 /etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf \
+        /mnt/etc/NetworkManager/conf.d/99-axyl-wifi-powersave.conf
 
     cat > /mnt/etc/greetd/config.toml <<'EOF'
 [terminal]

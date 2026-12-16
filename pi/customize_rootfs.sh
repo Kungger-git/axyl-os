@@ -6,6 +6,12 @@ set -euo pipefail
 pacman-key --init
 pacman-key --populate archlinuxarm
 
+# The image overlay is copied from the checkout; restore the standard root
+# ownership/modes before anything relies on paths being safe for root.
+chown root:root / /usr /usr/lib/os-release
+chmod 0755 /usr
+chmod 0644 /usr/lib/os-release
+
 # ── Locale, timezone, hostname ───────────────────────────────────────────────
 echo 'en_US.UTF-8 UTF-8' > /etc/locale.gen
 locale-gen
@@ -81,6 +87,8 @@ for f in \
     /usr/local/bin/axyl-growroot \
     /usr/local/bin/axyl-display-detect \
     /usr/local/bin/axyl-seed \
+    /usr/local/bin/axyl-mirrorlist \
+    /usr/local/bin/axyl-update \
     /etc/skel/.local/bin/bt-default-sink.sh \
     /etc/skel/.local/bin/waybar-battery \
     /etc/skel/.local/bin/battery-guard \
