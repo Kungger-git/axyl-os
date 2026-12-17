@@ -471,6 +471,8 @@ backup_user() {
         .local/bin/axyl-deck-gesture-plugins \
         .local/bin/axyl-hyprland-session .local/bin/screenshot \
         .local/bin/start-audio.sh .local/bin/waybar-battery \
+        .local/bin/waybar-power .local/bin/waybar-sensors \
+        .local/bin/waybar-gpu .local/bin/waybar-updates \
         .local/bin/hypr-effects .local/bin/timer \
         .local/bin/axyl-deck-steam .local/bin/axyl-deck-steam-library \
         .local/share/axyl-deck/grid \
@@ -505,7 +507,9 @@ copy_configs() {
     local bin_dir="$TARGET_HOME/.local/bin"
     mkdir -p "$bin_dir"
     local helper
-    for helper in screenshot start-audio.sh waybar-battery battery-guard hypr-effects timer; do
+    for helper in screenshot start-audio.sh waybar-battery \
+        waybar-power waybar-sensors waybar-gpu waybar-updates \
+        battery-guard hypr-effects timer; do
         [[ -f "$REPO_ROOT/skel/.local/bin/$helper" ]] || continue
         install -m755 "$REPO_ROOT/skel/.local/bin/$helper" "$bin_dir/$helper"
     done
@@ -609,7 +613,9 @@ stage_tree() {
         cp -a "$REPO_ROOT/skel/.config/$dir" "$stage/skel/.config/"
     done
     local helper
-    for helper in screenshot start-audio.sh waybar-battery battery-guard hypr-effects timer; do
+    for helper in screenshot start-audio.sh waybar-battery \
+        waybar-power waybar-sensors waybar-gpu waybar-updates \
+        battery-guard hypr-effects timer; do
         [[ -f "$REPO_ROOT/skel/.local/bin/$helper" ]] || continue
         cp -a "$REPO_ROOT/skel/.local/bin/$helper" "$stage/skel/.local/bin/"
     done
@@ -634,6 +640,7 @@ validate() {
         || warn "touch gestures are not built; run: sudo axyl-deck-gesture-plugins build"
     [[ -x "$TARGET_HOME/.config/rofi/powermenu.sh" ]] || missing+=("powermenu.sh")
     [[ -x "$TARGET_HOME/.config/rofi/display-sleep.sh" ]] || missing+=("display-sleep.sh")
+    [[ -x "$TARGET_HOME/.config/rofi/waybar.sh" ]] || missing+=("waybar.sh")
     [[ -f "$TARGET_HOME/.config/hypr/hyprland.lua" ]] || missing+=("hyprland.lua")
     [[ -f "$TARGET_HOME/.config/hypr/conf/device.lua" ]] || missing+=("device.lua")
     [[ -x "$TARGET_HOME/.config/hypr/scripts/auto-rotate" ]] || missing+=("auto-rotate")

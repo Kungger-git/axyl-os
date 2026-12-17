@@ -22,7 +22,14 @@ Generated files  : ~/.config/hypr/conf/palette.lua
                    ~/.config/gtk-4.0/{settings.ini,gtk.css}  (GTK4/libadwaita apps)
 
 Usage: render.py [--reload]
-        --reload  also pokes running apps (hyprctl reload, kitty/waybar signals)
+        --reload          also pokes running apps (hyprctl reload, kitty/waybar signals)
+        --waybar-list     tab-separated module list for ~/.config/rofi/waybar.sh
+        --waybar-toggle ID
+                          toggle a module for the current profile and reload Waybar
+        --waybar-reset    restore the current profile's default Waybar modules
+
+Waybar selection is persisted per render scope in ~/.config/waybar/modules.json
+so switching themes or designs never changes which modules are visible.
 
 Environment
         AXYL_RENDER_SCOPE=hypr   skip KDE/Qt/GTK/gsettings outputs (SteamOS Deck)
@@ -447,10 +454,12 @@ WAYBAR_DEFINES = """
   padding: 0 8px;
 }
 
-/* Right-hand and center modules */
+/* Right-hand, center and optional modules */
 #clock, #cpu, #memory, #backlight, #pulseaudio, #network,
 #custom-battery-internal, #custom-battery-external,
-#custom-axyl, #custom-osk, #custom-rotation, #custom-battery, #tray {
+#custom-axyl, #custom-osk, #custom-rotation, #custom-battery,
+#custom-power, #custom-sensors, #custom-gpu, #custom-updates,
+#disk, #bluetooth, #language, #submap, #window, #mpris, #tray {
   padding: 0 8px;
 }
 
@@ -497,6 +506,44 @@ WAYBAR_DEFINES = """
 #custom-battery.critical {
   color: @red;
 }
+
+/* Optional modules: power, sensors, GPU, media, peripherals */
+#custom-power, #custom-sensors, #custom-gpu, #custom-updates,
+#disk, #bluetooth, #language, #window, #mpris {
+  color: @fg_muted;
+}
+
+#custom-power.charging {
+  color: @green;
+}
+
+#custom-sensors.warning, #custom-gpu.warning {
+  color: @yellow;
+}
+
+#custom-sensors.critical, #custom-gpu.critical, #custom-power.critical {
+  color: @red;
+}
+
+#custom-updates.pending {
+  color: @yellow;
+}
+
+#bluetooth.connected {
+  color: @accent;
+}
+
+#bluetooth.disabled, #bluetooth.off, #bluetooth.no-controller {
+  color: @fg_muted;
+}
+
+#mpris.paused {
+  color: @fg_muted;
+}
+
+#submap {
+  color: @accent;
+}
 """
 
 WAYBAR_STYLES = {
@@ -508,7 +555,9 @@ window#waybar {
 
 #custom-logo, #workspaces, #clock, #cpu, #memory, #backlight, #pulseaudio,
 #network, #custom-battery-internal, #custom-battery-external,
-#custom-axyl, #custom-osk, #custom-battery, #tray {
+#custom-axyl, #custom-osk, #custom-battery, #custom-power,
+#custom-sensors, #custom-gpu, #custom-updates, #disk, #bluetooth,
+#language, #submap, #window, #mpris, #tray {
   background-color: {{bg_panel_rgba}};
   border: 1px solid @border;
   border-radius: {{lay_bar_radius}}px;
@@ -583,17 +632,239 @@ window#waybar {
 }
 
 
+WAYBAR_DEFAULTS = {
+    "all": {
+        "left": ["custom/logo", "hyprland/workspaces"],
+        "center": ["clock"],
+        "right": [
+            "cpu", "memory", "backlight", "pulseaudio", "network",
+            "custom/battery-internal", "custom/battery-external", "tray",
+        ],
+    },
+    "hypr": {
+        "left": ["hyprland/workspaces"],
+        "center": ["clock"],
+        "right": [
+            "custom/axyl", "custom/osk", "custom/rotation", "backlight",
+            "pulseaudio", "network", "custom/battery", "tray",
+        ],
+    },
+}
+
+# Fixed placement/order for every module a profile can show. The defaults
+# above are a subset of these lists, so enabling an optional module only adds
+# it to the generated module arrays and leaves the default layout untouched.
+WAYBAR_ORDER = {
+    "all": {
+        "left": ["custom/logo", "hyprland/workspaces", "hyprland/window"],
+        "center": ["clock"],
+        "right": [
+            "cpu", "memory",
+            "custom/power", "custom/sensors", "custom/gpu", "disk",
+            "bluetooth", "hyprland/language", "hyprland/submap",
+            "mpris", "custom/updates",
+            "backlight", "pulseaudio", "network",
+            "custom/battery-internal", "custom/battery-external", "tray",
+        ],
+    },
+    "hypr": {
+        "left": ["hyprland/workspaces", "hyprland/window"],
+        "center": ["clock"],
+        "right": [
+            "custom/axyl", "custom/osk", "custom/rotation",
+            "custom/power", "custom/sensors", "custom/gpu", "disk",
+            "bluetooth", "hyprland/language", "hyprland/submap",
+            "mpris", "custom/updates",
+            "backlight", "pulseaudio", "network", "custom/battery", "tray",
+        ],
+    },
+}
+
+# module id -> (rofi label, availability command or None)
+WAYBAR_INFO = {
+    "custom/logo": ("Axyl logo", None),
+    "hyprland/workspaces": ("Workspaces", None),
+    "hyprland/window": ("Window title", None),
+    "clock": ("Clock", None),
+    "cpu": ("CPU usage", None),
+    "memory": ("Memory usage", None),
+    "backlight": ("Brightness", None),
+    "pulseaudio": ("Volume", None),
+    "network": ("Network", None),
+    "custom/battery-internal": ("Battery (internal)", None),
+    "custom/battery-external": ("Battery (external)", None),
+    "tray": ("System tray", None),
+    "custom/axyl": ("Axyl Deck", None),
+    "custom/osk": ("On-screen keyboard", None),
+    "custom/rotation": ("Auto-rotation", None),
+    "custom/battery": ("Battery", None),
+    "custom/power": (
+        "Power meter",
+        ["$HOME/.local/bin/waybar-power", "--available"],
+    ),
+    "custom/sensors": (
+        "Temperatures & fan",
+        ["$HOME/.local/bin/waybar-sensors", "--available"],
+    ),
+    "custom/gpu": (
+        "GPU usage",
+        ["$HOME/.local/bin/waybar-gpu", "--available"],
+    ),
+    "disk": ("Disk usage", None),
+    "bluetooth": ("Bluetooth", None),
+    "hyprland/language": ("Keyboard layout", None),
+    "hyprland/submap": ("Resize mode", None),
+    "mpris": ("Media player", None),
+    "custom/updates": (
+        "Pending updates",
+        ["$HOME/.local/bin/waybar-updates", "--available"],
+    ),
+}
+
+WAYBAR_OPTIONAL_CONFIG = {
+    "custom/power": {
+        "exec": "$HOME/.local/bin/waybar-power",
+        "return-type": "json",
+        "interval": 5,
+        "tooltip": True,
+    },
+    "custom/sensors": {
+        "exec": "$HOME/.local/bin/waybar-sensors",
+        "return-type": "json",
+        "interval": 5,
+        "tooltip": True,
+    },
+    "custom/gpu": {
+        "exec": "$HOME/.local/bin/waybar-gpu",
+        "return-type": "json",
+        "interval": 5,
+        "tooltip": True,
+    },
+    "disk": {
+        "path": "/",
+        "format": "\uf0a0 {percentage_used}%",
+        "tooltip": True,
+        "tooltip-format": "{path}: {used} / {total} ({percentage_used}%)",
+        "interval": 30,
+    },
+    "bluetooth": {
+        "format": "\uf293",
+        "format-connected": "\uf293 {device_alias}",
+        "format-off": "\uf294",
+        "format-disabled": "\uf294",
+        "format-no-controller": "\uf294",
+        "tooltip": True,
+        "tooltip-format": "{controller_alias} \u00b7 {status}",
+        "tooltip-format-connected": "{controller_alias} \u00b7 {device_alias}",
+    },
+    "hyprland/language": {
+        "format": "\uf11c {short}",
+        "tooltip": True,
+        "tooltip-format": "{long}",
+    },
+    "hyprland/submap": {
+        "format": "{}",
+        "tooltip": False,
+    },
+    "hyprland/window": {
+        "format": "{}",
+        "max-length": 36,
+        "separate-outputs": True,
+        "tooltip": False,
+    },
+    "mpris": {
+        "format": "\uf001 {artist} - {title}",
+        "format-paused": "\uf04c {artist} - {title}",
+        "max-length": 32,
+        "tooltip": True,
+        "tooltip-format": "{player} \u00b7 {title} \u2014 {artist}",
+        "on-click": "playerctl play-pause",
+        "on-click-right": "playerctl next",
+    },
+    "custom/updates": {
+        "exec": "$HOME/.local/bin/waybar-updates",
+        "return-type": "json",
+        "interval": 1800,
+        "tooltip": True,
+    },
+}
+
+WAYBAR_STATE = CONFIG / "waybar" / "modules.json"
+
+
+def waybar_profile(compact: bool) -> str:
+    return "hypr" if compact else "all"
+
+
+def waybar_default_modules(compact: bool) -> set[str]:
+    groups = WAYBAR_DEFAULTS[waybar_profile(compact)]
+    return {module for side in ("left", "center", "right") for module in groups[side]}
+
+
+def waybar_state_read() -> dict:
+    try:
+        data = json.loads(WAYBAR_STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def waybar_enabled(compact: bool) -> set[str]:
+    value = waybar_state_read().get(waybar_profile(compact))
+    if isinstance(value, list):
+        return {str(item) for item in value}
+    return waybar_default_modules(compact)
+
+
+def waybar_menu_modules(compact: bool) -> list[str]:
+    groups = WAYBAR_ORDER[waybar_profile(compact)]
+    return [
+        module
+        for side in ("left", "center", "right")
+        for module in groups[side]
+        if module in WAYBAR_INFO
+    ]
+
+
+def waybar_state_write(compact: bool, enabled: set[str]) -> None:
+    profile = waybar_profile(compact)
+    data = waybar_state_read()
+    order = waybar_menu_modules(compact)
+    data[profile] = [module for module in order if module in enabled]
+    WAYBAR_STATE.parent.mkdir(parents=True, exist_ok=True)
+    WAYBAR_STATE.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def waybar_available(module: str) -> bool:
+    command = WAYBAR_INFO.get(module, ("", None))[1]
+    if not command:
+        return True
+    argv = [part.replace("$HOME", str(Path.home())) for part in command]
+    if not Path(argv[0]).is_file():
+        return False
+    try:
+        return subprocess.run(
+            argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def waybar_css(tokens: dict) -> str:
     style = tokens.get("lay_bar_style", "flat")
     return WAYBAR_DEFINES + WAYBAR_STYLES.get(style, WAYBAR_STYLES["flat"])
 
 
-def waybar_config(layout: dict, compact: bool = False) -> str:
+def waybar_config(
+    layout: dict, compact: bool = False, enabled: set[str] | None = None
+) -> str:
     style = layout["bar_style"]
     margin = int(layout["bar_margin"])
     side = margin if style in ("islands", "dock") else 0
     top = margin if style == "islands" else 0
     bottom = margin if style == "dock" else 0
+    if enabled is None:
+        enabled = waybar_enabled(compact)
     config = {
         "layer": "top",
         "position": layout["bar_position"],
@@ -615,6 +886,7 @@ def waybar_config(layout: dict, compact: bool = False) -> str:
             "format": "{}",
             "tooltip": False,
             "on-click": "pkill -x rofi 2>/dev/null || rofi -show drun",
+            "on-click-right": "$HOME/.config/rofi/waybar.sh",
         },
         "hyprland/workspaces": {
             "format": "{icon}",
@@ -732,6 +1004,14 @@ def waybar_config(layout: dict, compact: bool = False) -> str:
             },
             "tray": {"icon-size": 16, "spacing": 8},
         })
+    for module, module_config in WAYBAR_OPTIONAL_CONFIG.items():
+        if module in enabled:
+            config[module] = module_config
+    groups = WAYBAR_ORDER[waybar_profile(compact)]
+    for side in ("left", "center", "right"):
+        config[f"modules-{side}"] = [
+            module for module in groups[side] if module in enabled
+        ]
     header = (
         "// GENERATED by ~/.config/theme/render.py -- do not edit by hand.\n"
         "// Source of truth: ~/.config/theme/palette.json (layout block)\n"
@@ -1394,7 +1674,76 @@ def reload_apps() -> None:
         subprocess.run(["pkill", "-SIGUSR2", "waybar"], capture_output=True)
 
 
+def render_waybar(compact: bool | None = None) -> None:
+    palette = json.loads(PALETTE.read_text())
+    layout = layout_of(palette)
+    tokens = build_tokens(palette, layout)
+    if compact is None:
+        compact = SCOPE == "hypr"
+    write(CONFIG / "waybar/config", waybar_config(layout, compact=compact))
+    write(CONFIG / "waybar/style.css", fill(waybar_css(tokens), tokens))
+
+
+def reload_waybar() -> None:
+    if shutil.which("pkill"):
+        subprocess.run(["pkill", "-SIGUSR2", "waybar"], capture_output=True)
+
+
+def waybar_cli_list() -> int:
+    compact = SCOPE == "hypr"
+    enabled = waybar_enabled(compact)
+    for module in waybar_menu_modules(compact):
+        label = WAYBAR_INFO[module][0]
+        state = "on" if module in enabled else "off"
+        available = "1" if waybar_available(module) else "0"
+        print(f"{module}\t{label}\t{state}\t{available}")
+    return 0
+
+
+def waybar_cli_toggle(module: str) -> int:
+    compact = SCOPE == "hypr"
+    if module not in waybar_menu_modules(compact):
+        print(f"unknown waybar module: {module}", file=sys.stderr)
+        return 2
+    enabled = set(waybar_enabled(compact))
+    if module in enabled:
+        enabled.remove(module)
+    else:
+        enabled.add(module)
+    waybar_state_write(compact, enabled)
+    render_waybar(compact)
+    reload_waybar()
+    print(f"waybar {module}: {'on' if module in enabled else 'off'}")
+    return 0
+
+
+def waybar_cli_reset() -> int:
+    compact = SCOPE == "hypr"
+    profile = waybar_profile(compact)
+    data = waybar_state_read()
+    if profile in data:
+        data.pop(profile, None)
+        WAYBAR_STATE.parent.mkdir(parents=True, exist_ok=True)
+        WAYBAR_STATE.write_text(json.dumps(data, indent=2) + "\n")
+    render_waybar(compact)
+    reload_waybar()
+    print(f"waybar modules reset ({profile})")
+    return 0
+
+
 def main() -> int:
+    args = sys.argv[1:]
+    if "--waybar-list" in args:
+        return waybar_cli_list()
+    if "--waybar-toggle" in args:
+        index = args.index("--waybar-toggle")
+        if index + 1 >= len(args):
+            print("usage: render.py --waybar-toggle <module>", file=sys.stderr)
+            return 2
+        return waybar_cli_toggle(args[index + 1])
+    if "--waybar-reset" in args:
+        return waybar_cli_reset()
+
     palette = json.loads(PALETTE.read_text())
     layout = layout_of(palette)
     tokens = build_tokens(palette, layout)
@@ -1439,7 +1788,7 @@ def main() -> int:
     if SCOPE != "hypr":
         print("  ~/.local/share/color-schemes/opencode.colors")
 
-    if "--reload" in sys.argv:
+    if "--reload" in args:
         reload_apps()
         print("reloaded running apps")
     return 0

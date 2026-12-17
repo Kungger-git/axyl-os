@@ -106,6 +106,10 @@ for f in \
     /usr/local/bin/axyl-game \
     /etc/skel/.local/bin/bt-default-sink.sh \
     /etc/skel/.local/bin/waybar-battery \
+    /etc/skel/.local/bin/waybar-power \
+    /etc/skel/.local/bin/waybar-sensors \
+    /etc/skel/.local/bin/waybar-gpu \
+    /etc/skel/.local/bin/waybar-updates \
     /etc/skel/.local/bin/battery-guard \
     /etc/skel/.local/bin/start-audio.sh \
     /etc/skel/.local/bin/timer \
@@ -116,6 +120,7 @@ for f in \
     /etc/skel/.config/rofi/keybinds.sh \
     /etc/skel/.config/rofi/wifi.sh \
     /etc/skel/.config/rofi/display-sleep.sh \
+    /etc/skel/.config/rofi/waybar.sh \
     /etc/skel/.config/theme/render.py \
     /etc/skel/.config/theme/themes.py \
     /etc/runit/sv/tlp/run \
@@ -124,6 +129,10 @@ for f in \
     /home/axyl/.local/bin/start-audio.sh \
     /home/axyl/.local/bin/bt-default-sink.sh \
     /home/axyl/.local/bin/waybar-battery \
+    /home/axyl/.local/bin/waybar-power \
+    /home/axyl/.local/bin/waybar-sensors \
+    /home/axyl/.local/bin/waybar-gpu \
+    /home/axyl/.local/bin/waybar-updates \
     /home/axyl/.local/bin/battery-guard \
     /home/axyl/.local/bin/timer \
     /home/axyl/.local/bin/screenshot \
@@ -133,6 +142,7 @@ for f in \
     /home/axyl/.config/rofi/keybinds.sh \
     /home/axyl/.config/rofi/wifi.sh \
     /home/axyl/.config/rofi/display-sleep.sh \
+    /home/axyl/.config/rofi/waybar.sh \
     /home/axyl/.config/theme/render.py; do
     [[ -e "$f" ]] && chmod 0755 "$f"
 done

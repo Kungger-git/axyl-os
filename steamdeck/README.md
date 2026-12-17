@@ -27,6 +27,11 @@ pill and physical control does, with diagrams.
   1280x800 Foot/Rofi profiles. `render.py` draws a compact, theme-aware Waybar
   for the Deck (numeric workspaces, no CPU/RAM pills, one auto-detected battery
   pill) while following the selected design's bar style, position and margins.
+  `SUPER + ALT + B` opens a Rofi menu to toggle modules, including opt-in
+  power meter, sensors/fan, GPU, disk, Bluetooth, keyboard layout, resize mode,
+  window title, media player and pending updates; all extras are off by default
+  and the choice persists in `~/.config/waybar/modules.json` across theme
+  switches.
 - Registers **Axyl Deck**, a GTK3 app (also on the desktop and in Rofi) that
   switches sessions, opens Steam Big Picture, opens a terminal, toggles the
   on-screen keyboard, and exposes the Deck hardware controls.
@@ -378,6 +383,7 @@ button.
 | `SUPER + SHIFT + O` | Deck Controls |
 | `SUPER + SHIFT + I` | Display sleep timer (Rofi) |
 | `SUPER + ALT + R` | Lock / unlock accelerometer auto-rotation |
+| `SUPER + ALT + B` | Waybar module menu (toggle modules, reset defaults) |
 | `SUPER + SHIFT + Escape` | Return to Steam Game Mode |
 | `SUPER + SHIFT + Q` | Power menu |
 | `SUPER + /` | Keybind cheat sheet |
@@ -443,6 +449,24 @@ installer copies a vendored `us.yaml` to
 The `KB` pill in Waybar taps through to `axyl-osk toggle`. Touch input is rotated
 to match the panel, so taps land where you put your finger; the same transform
 also makes every other on-screen target reachable with the touchscreen.
+
+### Waybar modules
+
+`SUPER + ALT + B` opens a Rofi menu (with a keyboard, docked or via the
+controller bridge) listing every Waybar module: existing compact modules plus
+optional extras — power meter, temperatures & fan, GPU usage, disk usage,
+Bluetooth, keyboard layout, resize mode, window title, media player and pending
+pacman updates. Optional modules are off by default and unavailable ones are
+marked in the menu; toggling regenerates the bar immediately and `↺ Reset to
+defaults` restores the Deck defaults. Selections are saved per profile in
+`~/.config/waybar/modules.json` and survive theme switches.
+
+On the Deck the power meter (`waybar-power`) cannot read RAPL package energy
+because `/sys/class/powercap/intel-rapl:0/energy_uj` is root-only; it falls back
+to the battery rail and includes GPU hwmon power in the tooltip. No privileged
+udev rule is installed. The sensors, GPU and update helpers are
+`~/.local/bin/waybar-{sensors,gpu,updates}`; each supports `--available` and
+prints a JSON line for Waybar.
 
 ### Touch gestures
 

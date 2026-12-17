@@ -89,6 +89,15 @@ module set stays compact for 1280x800, while its position, margins, rounding and
 colours follow the selected theme (so `violet`, for example, docks it at the
 bottom).
 
+`SUPER + ALT + B` (keyboard required) opens the **Waybar modules** menu, a
+checklist of every module. The defaults above stay on; optional extras — power
+meter, temperatures & fan, GPU, disk, Bluetooth, keyboard layout, resize mode,
+window title, media player and pending updates — start off and can be toggled
+individually. `↺ Reset to defaults` restores the compact set. Choices are saved
+in `~/.config/waybar/modules.json` and persist across theme switches. On the
+Deck the power meter uses the battery rail (RAPL energy is root-only) and shows
+GPU power in its tooltip; unavailable helpers are marked in the menu.
+
 ---
 
 ## 4. Switching sessions
@@ -282,6 +291,7 @@ shared Axyl binds plus the three Deck desktop targets.
 | `SUPER + SHIFT + K` | On-screen keyboard |
 | `SUPER + SHIFT + O` | Deck Controls |
 | `SUPER + ALT + R` | Lock / unlock auto-rotation |
+| `SUPER + ALT + B` | Waybar module menu (toggle modules, reset defaults) |
 | `SUPER + SHIFT + Z` | Axyl Deck app |
 | `SUPER + Page_Up` / `SUPER + Page_Down` | Previous / next workspace |
 | `SUPER + SHIFT + Escape` | Return to Game Mode |

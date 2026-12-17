@@ -56,10 +56,12 @@
   padding: 0 8px;
 }
 
-/* Right-hand and center modules */
+/* Right-hand, center and optional modules */
 #clock, #cpu, #memory, #backlight, #pulseaudio, #network,
 #custom-battery-internal, #custom-battery-external,
-#custom-axyl, #custom-osk, #custom-rotation, #custom-battery, #tray {
+#custom-axyl, #custom-osk, #custom-rotation, #custom-battery,
+#custom-power, #custom-sensors, #custom-gpu, #custom-updates,
+#disk, #bluetooth, #language, #submap, #window, #mpris, #tray {
   padding: 0 8px;
 }
 
@@ -107,6 +109,44 @@
   color: @red;
 }
 
+/* Optional modules: power, sensors, GPU, media, peripherals */
+#custom-power, #custom-sensors, #custom-gpu, #custom-updates,
+#disk, #bluetooth, #language, #window, #mpris {
+  color: @fg_muted;
+}
+
+#custom-power.charging {
+  color: @green;
+}
+
+#custom-sensors.warning, #custom-gpu.warning {
+  color: @yellow;
+}
+
+#custom-sensors.critical, #custom-gpu.critical, #custom-power.critical {
+  color: @red;
+}
+
+#custom-updates.pending {
+  color: @yellow;
+}
+
+#bluetooth.connected {
+  color: @accent;
+}
+
+#bluetooth.disabled, #bluetooth.off, #bluetooth.no-controller {
+  color: @fg_muted;
+}
+
+#mpris.paused {
+  color: @fg_muted;
+}
+
+#submap {
+  color: @accent;
+}
+
 /* Islands: floating pill modules on a transparent bar */
 window#waybar {
   background: transparent;
@@ -114,7 +154,9 @@ window#waybar {
 
 #custom-logo, #workspaces, #clock, #cpu, #memory, #backlight, #pulseaudio,
 #network, #custom-battery-internal, #custom-battery-external,
-#custom-axyl, #custom-osk, #custom-battery, #tray {
+#custom-axyl, #custom-osk, #custom-battery, #custom-power,
+#custom-sensors, #custom-gpu, #custom-updates, #disk, #bluetooth,
+#language, #submap, #window, #mpris, #tray {
   background-color: rgba(20, 20, 20, 0.95);
   border: 1px solid @border;
   border-radius: 20px;

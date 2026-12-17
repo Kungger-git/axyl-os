@@ -1,0 +1,162 @@
+#!/bin/sh
+# waybar-gpu - GPU usage/temperature/power helper for waybar's "custom" module.
+#
+# Usage: waybar-gpu [--available]
+#
+# Reads amdgpu/radeon busy percent and hwmon temperature/power from DRM sysfs,
+# falls back to scanning hwmon for a GPU, and finally to nvidia-smi when it is
+# installed. Hides itself (empty text) when no GPU counters are readable.
+#
+# Prints one JSON line for waybar ("return-type": "json").
+# Environment overrides for testing: DRM, HWMON, WARN_TEMP, CRIT_TEMP.
+
+DRM=${DRM:-/sys/class/drm}
+HWMON=${HWMON:-/sys/class/hwmon}
+WARN_TEMP=${WARN_TEMP:-85}
+CRIT_TEMP=${CRIT_TEMP:-95}
+ICON_GPU=$(printf '\357\213\233')
+
+read_sys() {
+  REPLY=
+  [ -r "$1" ] && IFS= read -r REPLY <"$1" 2>/dev/null
+  return 0
+}
+
+is_num() {
+  case "${1:-}" in
+    ''|*[!0-9-]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+fmt_w() {
+  uw=$1
+  [ "$uw" -lt 0 ] && uw=$(( -uw ))
+  printf '%d.%d' $(( uw / 1000000 )) $(( (uw % 1000000) / 100000 ))
+}
+
+any=0
+name=gpu
+util=
+temp=
+power_uw=0
+power_text=
+
+read_hwmon_details() { # dir [driver]
+  d=$1
+  [ -d "$d" ] || return 0
+  read_sys "$d/temp1_input"
+  if is_num "$REPLY" && [ "$REPLY" -ge -50000 ]; then
+    temp=$(( (REPLY + 500) / 1000 ))
+  fi
+  read_sys "$d/power1_average"
+  val=$REPLY
+  if ! is_num "$val"; then
+    read_sys "$d/power1_input"
+    val=$REPLY
+  fi
+  if is_num "$val" && [ "$val" -gt 0 ]; then
+    power_uw=$val
+  fi
+  read_sys "$d/name"
+  if [ -n "$REPLY" ]; then
+    name=$REPLY
+  elif [ -n "${2:-}" ]; then
+    name=$2
+  fi
+}
+
+scan() {
+  for card in "$DRM"/card*; do
+    [ -d "$card" ] || continue
+    case "$card" in
+      *-*) continue ;;
+    esac
+    busy_file="$card/device/gpu_busy_percent"
+    if [ -r "$busy_file" ]; then
+      read_sys "$busy_file"
+      if is_num "$REPLY" && [ "$REPLY" -ge 0 ]; then
+        util=$REPLY
+        any=1
+        for h in "$card"/device/hwmon/hwmon*; do
+          read_hwmon_details "$h" amdgpu
+          break
+        done
+        return 0
+      fi
+    fi
+  done
+
+  # No DRM busy counter: still accept a GPU hwmon rail (temperature/power).
+  for d in "$HWMON"/hwmon*; do
+    [ -d "$d" ] || continue
+    read_sys "$d/name"
+    case "$REPLY" in
+      amdgpu|radeon|nouveau|i915|xe|nvidia) ;;
+      *) continue ;;
+    esac
+    read_hwmon_details "$d"
+    if [ -n "$temp" ] || [ "$power_uw" -gt 0 ]; then
+      any=1
+      return 0
+    fi
+  done
+
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    line=$(nvidia-smi \
+      --query-gpu=utilization.gpu,temperature.gpu,power.draw \
+      --format=csv,noheader,nounits 2>/dev/null | head -n 1)
+    if [ -n "$line" ]; then
+      u=$(printf '%s' "$line" | cut -d, -f1 | tr -d ' ')
+      t=$(printf '%s' "$line" | cut -d, -f2 | tr -d ' ')
+      p=$(printf '%s' "$line" | cut -d, -f3 | tr -d ' ')
+      is_num "$u" && util=$u
+      is_num "$t" && temp=$t
+      case "$p" in
+        ''|[Nn]*|*[!0-9.]*) ;;
+        *) power_text=$p ;;
+      esac
+      name=nvidia
+      any=1
+    fi
+  fi
+}
+
+scan
+
+if [ "${1:-}" = "--available" ]; then
+  [ "$any" -eq 1 ] && exit 0
+  exit 1
+fi
+
+text=
+classes=
+if [ -n "$util" ]; then
+  text="$ICON_GPU ${util}%"
+elif [ -n "$temp" ]; then
+  text="$ICON_GPU ${temp}°C"
+elif [ "$power_uw" -gt 0 ]; then
+  text="$ICON_GPU $(fmt_w "$power_uw")W"
+elif [ -n "$power_text" ]; then
+  text="$ICON_GPU ${power_text}W"
+fi
+
+if [ -n "$temp" ]; then
+  if [ "$temp" -ge "$CRIT_TEMP" ]; then
+    classes='"critical"'
+  elif [ "$temp" -ge "$WARN_TEMP" ]; then
+    classes='"warning"'
+  fi
+fi
+
+tooltip="<b>GPU</b> ($name)"
+[ -n "$util" ] && tooltip="$tooltip\nUtilisation: ${util}%"
+[ -n "$temp" ] && tooltip="$tooltip\nTemperature: ${temp}°C"
+if [ "$power_uw" -gt 0 ]; then
+  tooltip="$tooltip\nPower: $(fmt_w "$power_uw") W"
+elif [ -n "$power_text" ]; then
+  tooltip="$tooltip\nPower: ${power_text} W"
+fi
+[ "$any" -eq 0 ] && tooltip="$tooltip\nNo readable GPU counters"
+
+printf '{"text":"%s","tooltip":"%s","class":[%s]}\n' "$text" "$tooltip" "$classes"

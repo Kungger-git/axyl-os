@@ -1,0 +1,53 @@
+#!/bin/sh
+# waybar-updates - pending pacman updates for waybar's "custom" module.
+#
+# Usage: waybar-updates [--available]
+#
+# Counts packages `pacman -Qu` reports as upgradeable from the local sync
+# database. No network access and no root required; hidden when up to date.
+#
+# Prints one JSON line for waybar ("return-type": "json").
+
+ICON_UPDATES=$(printf '\357\200\231')
+
+if ! command -v pacman >/dev/null 2>&1; then
+  if [ "${1:-}" = "--available" ]; then
+    exit 1
+  fi
+  printf '{"text":"","tooltip":"pacman is not installed","class":[]}\n'
+  exit 0
+fi
+
+if [ "${1:-}" = "--available" ]; then
+  exit 0
+fi
+
+updates=$(pacman -Qu 2>/dev/null) || true
+if [ -z "$updates" ]; then
+  count=0
+else
+  count=$(printf '%s\n' "$updates" | awk 'END { print NR }')
+fi
+
+text=
+tooltip='System up to date'
+classes=
+if [ "$count" -gt 0 ]; then
+  text="$ICON_UPDATES $count"
+  tooltip="<b>$count updates</b>"
+  shown=0
+  while IFS= read -r line && [ "$shown" -lt 12 ]; do
+    [ -n "$line" ] || continue
+    escaped=$(printf '%s' "$line" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+    tooltip="$tooltip\n$escaped"
+    shown=$(( shown + 1 ))
+  done <<EOF
+$updates
+EOF
+  if [ "$count" -gt "$shown" ]; then
+    tooltip="$tooltip\n... and $(( count - shown )) more"
+  fi
+  classes='"pending"'
+fi
+
+printf '{"text":"%s","tooltip":"%s","class":[%s]}\n' "$text" "$tooltip" "$classes"

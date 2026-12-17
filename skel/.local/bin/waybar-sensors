@@ -1,0 +1,167 @@
+#!/bin/sh
+# waybar-sensors - temperature and fan helper for waybar's "custom" module.
+#
+# Usage: waybar-sensors [--available]
+#
+# Reads hwmon (and thermal zones as a fallback) directly. The bar pill shows the
+# CPU temperature when one is found (k10temp/zenpower, coretemp, cpu_thermal,
+# acpitz); the tooltip lists every readable temperature and fan.
+#
+# Prints one JSON line for waybar ("return-type": "json").
+# Environment overrides for testing: HWMON, THERMAL, WARN_TEMP, CRIT_TEMP.
+
+HWMON=${HWMON:-/sys/class/hwmon}
+THERMAL=${THERMAL:-/sys/class/thermal}
+WARN_TEMP=${WARN_TEMP:-80}
+CRIT_TEMP=${CRIT_TEMP:-95}
+ICON_TEMP=$(printf '\357\213\211')
+
+read_sys() {
+  REPLY=
+  [ -r "$1" ] && IFS= read -r REPLY <"$1" 2>/dev/null
+  return 0
+}
+
+is_num() {
+  case "${1:-}" in
+    ''|*[!0-9-]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+html_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+cpu_temp=
+cpu_score=999
+max_temp=
+max_temp_set=0
+fan_rpm=0
+any=0
+hwmon_any_temp=0
+details=
+
+add_detail() {
+  details="$details\n$1"
+}
+
+consider_cpu() { # temp score
+  t=$1
+  s=$2
+  if [ -z "$cpu_temp" ] || [ "$s" -lt "$cpu_score" ] ||
+     { [ "$s" -eq "$cpu_score" ] && [ "$t" -gt "$cpu_temp" ]; }; then
+    cpu_temp=$t
+    cpu_score=$s
+  fi
+}
+
+scan() {
+  for d in "$HWMON"/hwmon*; do
+    [ -d "$d" ] || continue
+    name=hwmon
+    read_sys "$d/name"
+    [ -n "$REPLY" ] && name=$REPLY
+    case "$name" in
+      BAT*|ACAD|AC) continue ;;
+      k10temp|zenpower) score=1 ;;
+      coretemp) score=2 ;;
+      cpu_thermal|cpu-thermal|soc_thermal|soc-thermal) score=3 ;;
+      acpitz) score=8 ;;
+      *) score=99 ;;
+    esac
+
+    for f in "$d"/temp*_input; do
+      [ -r "$f" ] || continue
+      read_sys "$f"
+      raw=$REPLY
+      is_num "$raw" || continue
+      [ "$raw" -ge -50000 ] || continue
+      temp=$(( (raw + 500) / 1000 ))
+      base=${f%_input}
+      label=${base##*/}
+      read_sys "${base}_label"
+      [ -n "$REPLY" ] && label=$REPLY
+      case "$label" in
+        *[Bb]attery*) continue ;;
+      esac
+
+      esc_name=$(html_escape "$name")
+      esc_label=$(html_escape "$label")
+      add_detail "$esc_name $esc_label: ${temp}°C"
+      any=1
+      hwmon_any_temp=1
+      if [ "$max_temp_set" -eq 0 ] || [ "$temp" -gt "$max_temp" ]; then
+        max_temp=$temp
+        max_temp_set=1
+      fi
+      [ "$score" -lt 99 ] && consider_cpu "$temp" "$score"
+    done
+
+    for f in "$d"/fan*_input; do
+      [ -r "$f" ] || continue
+      read_sys "$f"
+      is_num "$REPLY" || continue
+      rpm=$REPLY
+      [ "$rpm" -ge 0 ] || continue
+      base=${f%_input}
+      label=${base##*/}
+      read_sys "${base}_label"
+      [ -n "$REPLY" ] && label=$REPLY
+      esc_name=$(html_escape "$name")
+      esc_label=$(html_escape "$label")
+      add_detail "$esc_name $esc_label: $rpm rpm"
+      any=1
+      [ "$rpm" -gt "$fan_rpm" ] && fan_rpm=$rpm
+    done
+  done
+
+  for z in "$THERMAL"/thermal_zone*; do
+    [ -d "$z" ] || continue
+    ztype=${z##*/}
+    read_sys "$z/type"
+    [ -n "$REPLY" ] && ztype=$REPLY
+    read_sys "$z/temp"
+    raw=$REPLY
+    is_num "$raw" || continue
+    [ "$raw" -ge -50000 ] || continue
+    temp=$(( (raw + 500) / 1000 ))
+    if [ "$hwmon_any_temp" -eq 0 ]; then
+      esc_type=$(html_escape "$ztype")
+      add_detail "$esc_type: ${temp}°C"
+    fi
+    any=1
+    case "$ztype" in
+      cpu*|soc*|x86_pkg_temp|acpitz) consider_cpu "$temp" 4 ;;
+    esac
+  done
+}
+
+scan
+
+if [ "${1:-}" = "--available" ]; then
+  [ "$any" -eq 1 ] && exit 0
+  exit 1
+fi
+
+text=
+classes=
+display_temp=$cpu_temp
+if [ -z "$display_temp" ] && [ "$max_temp_set" -eq 1 ]; then
+  display_temp=$max_temp
+fi
+if [ -n "$display_temp" ]; then
+  text="$ICON_TEMP ${display_temp}°C"
+  if [ "$display_temp" -ge "$CRIT_TEMP" ]; then
+    classes='"critical"'
+  elif [ "$display_temp" -ge "$WARN_TEMP" ]; then
+    classes='"warning"'
+  fi
+elif [ "$fan_rpm" -gt 0 ]; then
+  text="$ICON_TEMP ${fan_rpm}rpm"
+fi
+
+tooltip='<b>Sensors</b>'
+[ -n "$details" ] && tooltip="$tooltip$details"
+
+printf '{"text":"%s","tooltip":"%s","class":[%s]}\n' "$text" "$tooltip" "$classes"

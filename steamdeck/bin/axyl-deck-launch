@@ -80,7 +80,7 @@ collect_missing() {
     for path in hypr/hyprland.lua hypr/conf/device.lua hypr/conf/palette.lua \
                 hypr/scripts/auto-rotate \
                 waybar/config rofi/powermenu.sh foot/foot.ini mako/config \
-                rofi/display-sleep.sh theme/render.py; do
+                rofi/display-sleep.sh rofi/waybar.sh theme/render.py; do
         [[ -f "$CONFIG/$path" ]] || MISSING+=("$CONFIG/$path")
     done
 

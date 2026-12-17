@@ -1,0 +1,243 @@
+#!/bin/sh
+# waybar-power - power draw helper for waybar's "custom" module.
+#
+# Usage: waybar-power [--available]
+#
+# Reads sysfs directly (no upower, no root):
+#   1. RAPL package domains (/sys/class/powercap/intel-rapl:N) when energy_uj
+#      is readable. Some kernels expose energy_uj as root-only; then we fall
+#      back to the battery and/or GPU rails below.
+#   2. Batteries (/sys/class/power_supply/*): power_now, or
+#      current_now * voltage_now when power_now is missing.
+#   3. GPU hwmon rails (amdgpu/nouveau/i915/xe/nvidia power1_average/input).
+#
+# Prints one JSON line for waybar ("return-type": "json"):
+#   {"text": "...", "tooltip": "...", "class": ["..."]}
+# Empty text hides the module when no source is readable. --available exits 0
+# when at least one source exists (used by the rofi module menu).
+#
+# Environment overrides for testing: POWER_SUPPLY, POWERCAP, HWMON,
+# POWER_STATE_DIR, POWER_MAX_AGE_MS.
+
+PS=${POWER_SUPPLY:-/sys/class/power_supply}
+PC=${POWERCAP:-/sys/class/powercap}
+HWMON=${HWMON:-/sys/class/hwmon}
+STATE_DIR=${POWER_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}}
+CACHE_DIR="$STATE_DIR/axyl-waybar-power-$(id -u)"
+MAX_AGE_MS=${POWER_MAX_AGE_MS:-600000}
+ICON_BOLT=$(printf '\357\203\247')
+ICON_GPU=$(printf '\357\213\233')
+
+read_sys() {
+  REPLY=
+  [ -r "$1" ] && IFS= read -r REPLY <"$1" 2>/dev/null
+  return 0
+}
+
+now_ms() {
+  if [ -r /proc/uptime ]; then
+    awk '{ printf "%d", $1 * 1000 }' /proc/uptime
+  else
+    echo $(( $(date +%s) * 1000 ))
+  fi
+}
+
+# micro-W -> "12.4"
+fmt_w() {
+  uw=$1
+  [ "$uw" -lt 0 ] && uw=$(( -uw ))
+  printf '%d.%d' $(( uw / 1000000 )) $(( (uw % 1000000) / 100000 ))
+}
+
+is_num() {
+  case "${1:-}" in
+    ''|*[!0-9]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+# ---------------------------------------------------------------- RAPL --------
+rapl_has_source() {
+  for d in "$PC"/intel-rapl:[0-9]*; do
+    [ -d "$d" ] || continue
+    read_sys "$d/name"
+    case "$REPLY" in
+      package-*) ;;
+      *) continue ;;
+    esac
+    [ -r "$d/energy_uj" ] && return 0
+  done
+  return 1
+}
+
+# Prints total micro-W across readable package domains, or nothing while the
+# first sample is being cached.
+rapl_watts() {
+  rapl_has_source || return 0
+  mkdir -p "$CACHE_DIR" 2>/dev/null || true
+  now=$(now_ms)
+  total_uw=0
+  found=0
+  for d in "$PC"/intel-rapl:[0-9]*; do
+    [ -d "$d" ] || continue
+    read_sys "$d/name"
+    case "$REPLY" in
+      package-*) ;;
+      *) continue ;;
+    esac
+    [ -r "$d/energy_uj" ] || continue
+    read_sys "$d/energy_uj"
+    energy=$REPLY
+    is_num "$energy" || continue
+    read_sys "$d/max_energy_range_uj"
+    emax=${REPLY:-0}
+    is_num "$emax" || emax=0
+
+    cache="$CACHE_DIR/rapl-${d##*/}"
+    prev_t= prev_e= prev_m=
+    if [ -r "$cache" ]; then
+      IFS=' ' read -r prev_t prev_e prev_m <"$cache" 2>/dev/null || true
+    fi
+
+    if [ -d "$CACHE_DIR" ]; then
+      printf '%s %s %s\n' "$now" "$energy" "$emax" >"$cache.tmp.$$" 2>/dev/null \
+        && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null \
+        || rm -f "$cache.tmp.$$" 2>/dev/null
+    fi
+
+    is_num "$prev_t" || continue
+    is_num "$prev_e" || continue
+    elapsed=$(( now - prev_t ))
+    [ "$elapsed" -le 0 ] && continue
+    [ "$elapsed" -le "$MAX_AGE_MS" ] || continue
+    if [ "$energy" -ge "$prev_e" ]; then
+      delta=$(( energy - prev_e ))
+    else
+      range=$emax
+      if is_num "$prev_m" && [ "$prev_m" -gt 0 ]; then
+        range=$prev_m
+      fi
+      [ "$range" -gt 0 ] || continue
+      delta=$(( energy + range - prev_e ))
+    fi
+    [ "$delta" -lt 0 ] && continue
+    total_uw=$(( total_uw + delta * 1000 / elapsed ))
+    found=1
+  done
+  if [ "$found" -eq 1 ]; then
+    printf '%s\n' "$total_uw"
+  fi
+}
+
+# ------------------------------------------------------------- batteries -----
+# Sets b_uw, b_status and b_present; returns 0 when a battery power rail exists.
+battery_read() {
+  b_uw=0
+  b_status=Unknown
+  b_present=0
+  for d in "$PS"/*; do
+    [ -d "$d" ] || continue
+    read_sys "$d/type"
+    [ "$REPLY" = "Battery" ] || continue
+    read_sys "$d/present"
+    [ "$REPLY" = "0" ] && continue
+    read_sys "$d/status"
+    st=$REPLY
+    [ -n "$st" ] || st=Unknown
+
+    read_sys "$d/power_now"
+    uw=${REPLY#-}
+    if ! is_num "$uw" || [ "$uw" -eq 0 ]; then
+      read_sys "$d/current_now"
+      cur=${REPLY#-}
+      read_sys "$d/voltage_now"
+      volt=$REPLY
+      is_num "$cur" || cur=0
+      is_num "$volt" || volt=0
+      uw=0
+      if [ "$cur" -gt 0 ] && [ "$volt" -gt 0 ]; then
+        uw=$(( cur * volt / 1000000 ))
+      fi
+    fi
+    if is_num "$uw" && [ "$uw" -gt 0 ]; then
+      b_uw=$(( b_uw + uw ))
+      b_present=1
+      if [ "$st" = "Charging" ] || [ "$b_status" = "Unknown" ]; then
+        b_status=$st
+      fi
+    fi
+  done
+  [ "$b_present" -eq 1 ]
+}
+
+# ------------------------------------------------------------------ GPU -----
+# Sets g_uw and g_present; returns 0 when a GPU hwmon power rail exists.
+gpu_power() {
+  g_uw=0
+  g_present=0
+  for d in "$HWMON"/hwmon*; do
+    [ -d "$d" ] || continue
+    read_sys "$d/name"
+    case "$REPLY" in
+      amdgpu|radeon|nouveau|i915|xe|nvidia) ;;
+      *) continue ;;
+    esac
+    read_sys "$d/power1_average"
+    val=$REPLY
+    if ! is_num "$val"; then
+      read_sys "$d/power1_input"
+      val=$REPLY
+    fi
+    is_num "$val" || continue
+    [ "$val" -gt 0 ] || continue
+    g_uw=$(( g_uw + val ))
+    g_present=1
+  done
+  [ "$g_present" -eq 1 ]
+}
+
+if [ "${1:-}" = "--available" ]; then
+  if rapl_has_source || battery_read || gpu_power; then
+    exit 0
+  fi
+  exit 1
+fi
+
+rapl_uw=$(rapl_watts)
+battery_read
+gpu_power
+
+has_rapl_rate=0
+[ -n "$rapl_uw" ] && has_rapl_rate=1
+rapl_readable=0
+rapl_has_source && rapl_readable=1
+
+text=
+classes=
+tooltip='<b>Power</b>'
+
+if [ "$has_rapl_rate" -eq 1 ]; then
+  text="$ICON_BOLT $(fmt_w "$rapl_uw")W"
+  tooltip="$tooltip\nCPU package: $(fmt_w "$rapl_uw") W"
+elif [ "$b_present" -eq 1 ]; then
+  text="$ICON_BOLT $(fmt_w "$b_uw")W"
+  tooltip="$tooltip\nBattery: $(fmt_w "$b_uw") W ($b_status)"
+  [ "$b_status" = "Charging" ] && classes='"charging"'
+elif [ "$g_present" -eq 1 ]; then
+  text="$ICON_GPU $(fmt_w "$g_uw")W"
+  tooltip="$tooltip\nGPU: $(fmt_w "$g_uw") W"
+elif [ "$rapl_readable" -eq 1 ]; then
+  text="$ICON_BOLT -- W"
+  tooltip="$tooltip\nCPU package: sampling..."
+fi
+
+if [ "$has_rapl_rate" -eq 1 ]; then
+  [ "$b_present" -eq 1 ] && tooltip="$tooltip\nBattery: $(fmt_w "$b_uw") W ($b_status)"
+  [ "$g_present" -eq 1 ] && tooltip="$tooltip\nGPU: $(fmt_w "$g_uw") W"
+elif [ "$b_present" -eq 1 ]; then
+  [ "$g_present" -eq 1 ] && tooltip="$tooltip\nGPU: $(fmt_w "$g_uw") W"
+elif [ "$g_present" -eq 0 ] && [ "$rapl_readable" -eq 0 ]; then
+  tooltip="$tooltip\nNo readable power source"
+fi
+
+printf '{"text":"%s","tooltip":"%s","class":[%s]}\n' "$text" "$tooltip" "$classes"

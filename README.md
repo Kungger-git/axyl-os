@@ -282,6 +282,16 @@ Additional checks on the installed target:
 ~/.local/bin/waybar-battery auto
 ~/.local/bin/battery-guard --status
 
+# Waybar module menu lists every module with its current on/off state.
+~/.config/rofi/waybar.sh --list
+~/.config/theme/render.py --waybar-list
+
+# Optional Waybar helpers: JSON output and availability checks.
+~/.local/bin/waybar-power --available && ~/.local/bin/waybar-power
+~/.local/bin/waybar-sensors --available && ~/.local/bin/waybar-sensors
+~/.local/bin/waybar-gpu --available && ~/.local/bin/waybar-gpu
+~/.local/bin/waybar-updates
+
 # Services menu (Super+Shift+M) lists only installed services.
 ~/.config/rofi/services.sh --list
 
@@ -352,7 +362,8 @@ the live build.
 ## Desktop
 
 - **Compositor/session**: Hyprland (Lua config), Wayland with XWayland fallback
-- **Bar**: Waybar (the `A` on the left opens and closes the launcher)
+- **Bar**: Waybar (left-click the `A` opens and closes the launcher; right-click
+  it opens the Waybar module menu)
 - **Notifications**: Mako
 - **Launcher**: Rofi
 - **Terminal**: Foot (Kitty stays installed as a fallback)
@@ -367,6 +378,17 @@ the live build.
   hides packs that are absent, and collapses to one unlabelled pill with
   `auto` on single-battery machines; `battery-guard` sends low-charge and
   charge-limit notifications from sysfs
+- **Waybar module menu**: `Super + Alt + B` (or right-clicking the `A`) opens a
+  Rofi menu to toggle every module, including opt-in extras: power meter,
+  temperatures & fan, GPU usage, disk usage, Bluetooth, keyboard layout, resize
+  mode, window title, media player and pending pacman updates. The existing
+  modules stay the defaults; every extra is off by default. The selection is
+  saved per profile in `~/.config/waybar/modules.json` and survives theme/design
+  changes. `waybar-power` reads Intel RAPL package domains when `energy_uj` is
+  readable, falls back to the battery rail (`power_now`, else `current_now ×
+  voltage_now`) and reports GPU hwmon power in the tooltip; when no source is
+  readable the pill hides itself. `--available` on each helper lets the menu
+  mark unsupported modules as unavailable.
 - **Services menu**: Rofi toggles Bluetooth, Early OOM, Wi-Fi adapters, and
   installed services; uses `systemctl` on Arch and `sv` on Artix. It also offers a
   "Network wait-online" boot toggle and a "Hyprland effects" switch that turns
@@ -472,6 +494,7 @@ All bindings use **Super**.
 | `Super + Shift + M` | Services menu (Bluetooth, Wi-Fi, Docker, VPN, effects) |
 | `Super + Shift + N` | Wi-Fi menu (scan and join networks) |
 | `Super + Shift + I` | Display sleep timer (1/5/10/15/30/60 min or never) |
+| `Super + Alt + B` | Waybar module menu (toggle modules, reset defaults) |
 | `Super + Shift + R` | Reload Hyprland |
 | `Super + /` | Keybind cheat sheet |
 | `Super + Shift + T` | Theme picker |

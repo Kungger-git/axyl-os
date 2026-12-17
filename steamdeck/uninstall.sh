@@ -144,6 +144,10 @@ if [[ $PURGE -eq 1 ]]; then
           "$TARGET_HOME"/.local/bin/screenshot \
           "$TARGET_HOME"/.local/bin/start-audio.sh \
           "$TARGET_HOME"/.local/bin/waybar-battery \
+          "$TARGET_HOME"/.local/bin/waybar-power \
+          "$TARGET_HOME"/.local/bin/waybar-sensors \
+          "$TARGET_HOME"/.local/bin/waybar-gpu \
+          "$TARGET_HOME"/.local/bin/waybar-updates \
           "$TARGET_HOME"/.local/bin/hypr-effects \
           "$TARGET_HOME"/.local/bin/timer
     rm -f "$STATE"/session.log "$STATE"/switch.log "$STATE"/keyboard.log \
